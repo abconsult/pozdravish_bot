@@ -6,6 +6,12 @@ WEBHOOK_URL          = os.getenv("WEBHOOK_URL", "")  # Base URL for callbacks (e
 KIE_API_KEY          = os.getenv("KIE_API_KEY", "")
 OPENROUTER_API_KEY   = os.getenv("OPENROUTER_API_KEY", "")
 OPENROUTER_MODEL     = os.getenv("OPENROUTER_MODEL", "anthropic/claude-haiku-4-5:free")
+
+# AI-провайдер Provod.ai
+PROVOD_BASE_URL      = os.getenv("PROVOD_BASE_URL", "https://api.provod.ai/v1")
+PROVOD_API_KEY       = os.getenv("PROVOD_API_KEY", "")
+PROVOD_MODEL         = os.getenv("PROVOD_MODEL", "gpt-6-luna")
+PROVOD_IMAGE_MODEL   = os.getenv("PROVOD_IMAGE_MODEL", "black-forest-labs/flux-3-image")
 YUKASSA_TOKEN        = os.getenv("YUKASSA_PROVIDER_TOKEN", "")
 _admin_id_str        = os.getenv("ADMIN_ID", "")
 try:

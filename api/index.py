@@ -20,9 +20,7 @@ app = FastAPI()
 # Validate required env vars at startup so misconfigured deploys fail loudly
 _REQUIRED_ENV = [
     "TELEGRAM_BOT_TOKEN",
-    "WEBHOOK_SECRET",
     "WEBHOOK_URL",
-    "KIE_API_KEY",
     "UPSTASH_REDIS_REST_URL",
     "UPSTASH_REDIS_REST_TOKEN",
 ]
@@ -33,8 +31,8 @@ if _missing:
 # Optional vars — warn if absent but don't crash
 if not os.getenv("ADMIN_ID"):
     logger.warning("ADMIN_ID is not set — admin commands (/stats, /broadcast) will be disabled")
-if not os.getenv("OPENROUTER_API_KEY"):
-    logger.warning("OPENROUTER_API_KEY is not set — AI greeting text will use local fallbacks")
+if not os.getenv("PROVOD_API_KEY"):
+    logger.warning("PROVOD_API_KEY is not set — AI greeting text will use local fallbacks")
 
 # Инициализируем бота и диспетчер
 bot = Bot(token=TELEGRAM_BOT_TOKEN)

@@ -5,6 +5,7 @@ import urllib.parse
 import logging
 import re
 import traceback
+import random
 from io import BytesIO
 
 import aiohttp
@@ -17,9 +18,14 @@ from bot.config import (
     WEBHOOK_URL,
     OPENROUTER_API_KEY,
     OPENROUTER_MODEL,
+    PROVOD_BASE_URL,
+    PROVOD_API_KEY,
+    PROVOD_MODEL,
+    PROVOD_IMAGE_MODEL,
     STYLE_PROMPT_MAP,
     FONTS_FILES,
     OCCASION_TEXT_MAP,
+    TEMPLATE_POSTCARDS,
 )
 from bot.database import (
     increment_generations,
@@ -28,6 +34,7 @@ from bot.database import (
     set_user_state,
     save_postcard,
     save_pending_image_task,
+    get_template_file_id,
 )
 
 logger = logging.getLogger(__name__)
@@ -52,6 +59,15 @@ _OCCASION_CAPTION_FALLBACK: dict[str, str] = {
 
 _FONT_SIZE_MULTIPLIER: dict[str, float] = {
     "Caveat": 1.22,
+}
+
+# Map occasion text to template postcard IDs
+_OCCASION_TO_TEMPLATE: dict[str, list[str]] = {
+    "день рождения": ["birthday-1"],
+    "8 марта": ["march8-1", "march8-2", "march8-3"],
+    "свадьбу": [],
+    "рождение ребёнка": [],
+    "завершение учёбы": [],
 }
 
 
@@ -81,7 +97,7 @@ async def get_greeting_text(
     context: str | None = None,
     fallback: str = "Поздравляю!",
 ) -> str:
-    """Generate a personalized greeting via OpenRouter (Claude Haiku by default)."""
+    """Generate a personalized greeting via Provod.ai (gpt-6-luna by default)."""
     prompt = (
         "Напиши короткое красивое поздравление на русском языке. "
         f"Получатель: {addressee}. "
@@ -95,38 +111,38 @@ async def get_greeting_text(
     )
 
     payload = {
-        "model": OPENROUTER_MODEL,
+        "model": PROVOD_MODEL,
         "messages": [{"role": "user", "content": prompt}],
         "max_tokens": 200,
     }
     headers = {
-        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+        "Authorization": f"Bearer {PROVOD_API_KEY}",
         "Content-Type": "application/json",
     }
 
-    logger.info(f"OPENROUTER TEXT: calling for '{addressee}' / '{occasion}'")
+    logger.info(f"PROVOD TEXT: calling for '{addressee}' / '{occasion}'")
     try:
         timeout = aiohttp.ClientTimeout(total=10)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.post(
-                "https://openrouter.ai/api/v1/chat/completions",
+                f"{PROVOD_BASE_URL}/chat/completions",
                 json=payload,
                 headers=headers,
             ) as resp:
                 if resp.status != 200:
-                    logger.warning(f"OPENROUTER TEXT: status {resp.status}")
+                    logger.warning(f"PROVOD TEXT: status {resp.status}")
                     return fallback
                 raw = await resp.text()
 
-        logger.info(f"OPENROUTER TEXT: raw='{raw[:200]}'")
+        logger.info(f"PROVOD TEXT: raw='{raw[:200]}'")
         result = json.loads(raw)
         text = result["choices"][0]["message"]["content"].strip()
         final = text or fallback
-        logger.info(f"OPENROUTER TEXT: result='{final[:80]}'")
+        logger.info(f"PROVOD TEXT: result='{final[:80]}'")
         return final
 
     except Exception as e:
-        logger.info(f"OPENROUTER TEXT ERROR: {type(e).__name__}: {e}")
+        logger.info(f"PROVOD TEXT ERROR: {type(e).__name__}: {e}")
         return fallback
 
 
@@ -156,6 +172,134 @@ async def safe_greeting(
         return local_fallback
 
 
+def _image_model_params(model: str) -> dict:
+    """Возвращает параметры генерации, специфичные для конкретной image-модели Provod.ai.
+
+    Разные модели принимают разные опции (size vs aspect_ratio/resolution).
+    Неправильное сочетание даёт 400 IMAGE_VARIANT_NOT_AVAILABLE /
+    MODEL_PARAMETER_COMBINATION_INVALID.
+    """
+    m = (model or "").lower()
+    # Модели, принимающие только size=1024x1024 (flux-3-image, qwen-image-3)
+    if any(k in m for k in ("flux", "qwen")):
+        return {"size": "1024x1024", "response_format": "b64_json"}
+    # Gemini image-модели: aspect_ratio + resolution
+    if "gemini" in m:
+        return {"aspect_ratio": "3:4", "resolution": "1K", "response_format": "b64_json"}
+    # OpenAI gpt-image-*: aspect_ratio
+    if "gpt-image" in m:
+        return {"aspect_ratio": "3:4", "response_format": "b64_json"}
+    # dall-e-3: size
+    if "dall-e" in m:
+        return {"size": "1024x1024", "response_format": "b64_json"}
+    # По умолчанию — безопасный aspect_ratio
+    return {"aspect_ratio": "1:1", "response_format": "b64_json"}
+
+
+async def generate_image_sync(image_prompt: str) -> bytes:
+    """
+    Generate image synchronously via Provod.ai Images API.
+    Returns image bytes directly.
+
+    Пробует основную модель; при недоступности upstream (5xx) переключается
+    на резервные модели, чтобы пользователь получил открытку даже если
+    одна модель лежит.
+    """
+    headers = {
+        "Authorization": f"Bearer {PROVOD_API_KEY}",
+        "Content-Type": "application/json",
+    }
+
+    # Кандидаты: основная модель + резервные (если основная недоступна)
+    # Порядок: основная -> gemini -> gpt-image -> dall-e-3 -> flux (если не основная)
+    models = [PROVOD_IMAGE_MODEL]
+    fallbacks = ["gemini-3.1-flash-image", "gpt-image-2", "dall-e-3", "black-forest-labs/flux-3-image"]
+    for fallback in fallbacks:
+        if fallback not in models:
+            models.append(fallback)
+
+    timeout = aiohttp.ClientTimeout(total=120)
+    last_error: Exception | None = None
+
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        for model in models:
+            request_payload = {
+                "model": model,
+                "prompt": image_prompt,
+                "n": 1,
+            }
+            request_payload.update(_image_model_params(model))
+
+            logger.info(f"PROVOD IMAGE SYNC: generating with {model}")
+            
+            # Retry logic with exponential backoff for each model
+            max_retries = 2
+            for attempt in range(max_retries + 1):
+                try:
+                    async with session.post(
+                        f"{PROVOD_BASE_URL}/images/generations",
+                        headers=headers,
+                        json=request_payload,
+                    ) as resp:
+                        if resp.status != 200:
+                            error_text = await resp.text()
+                            logger.error(f"PROVOD IMAGE SYNC: {model} failed {resp.status}: {error_text}")
+                            # Preserve the actual error response for better debugging
+                            last_error = Exception(f"Provod.ai API returned {resp.status}: {error_text}")
+                            
+                            # If it's a 5xx error, retry with backoff
+                            if 500 <= resp.status < 600 and attempt < max_retries:
+                                wait_time = (2 ** attempt) + random.uniform(0, 1)
+                                logger.info(f"PROVOD IMAGE SYNC: Retrying {model} in {wait_time:.1f}s (attempt {attempt + 1}/{max_retries})")
+                                await asyncio.sleep(wait_time)
+                                continue
+                            # For 429 (rate limit) or 400 with specific messages, retry once
+                            if resp.status == 429 and attempt < max_retries:
+                                wait_time = (2 ** attempt) + random.uniform(0, 1)
+                                logger.info(f"PROVOD IMAGE SYNC: Rate limited, retrying {model} in {wait_time:.1f}s (attempt {attempt + 1}/{max_retries})")
+                                await asyncio.sleep(wait_time)
+                                continue
+                            # For other 4xx or max retries reached, try next model
+                            break
+                        result = await resp.json()
+                        
+                        # Извлекаем base64 изображения из ответа
+                        data = result.get("data", [])
+                        if not data or not data[0].get("b64_json"):
+                            logger.error(f"PROVOD IMAGE SYNC: no image in {model} response: {result}")
+                            last_error = Exception("No image data in Provod.ai response")
+                            break
+
+                        import base64
+                        image_bytes = base64.b64decode(data[0]["b64_json"])
+
+                        logger.info(f"PROVOD IMAGE SYNC: generated successfully with {model}, size={len(image_bytes)} bytes")
+                        return image_bytes
+                        
+                except asyncio.TimeoutError:
+                    last_error = Exception("Request timeout")
+                    if attempt < max_retries:
+                        wait_time = (2 ** attempt) + random.uniform(0, 1)
+                        logger.info(f"PROVOD IMAGE SYNC: Timeout, retrying {model} in {wait_time:.1f}s (attempt {attempt + 1}/{max_retries})")
+                        await asyncio.sleep(wait_time)
+                        continue
+                    break
+                except Exception as e:
+                    logger.error(f"PROVOD IMAGE SYNC: {model} error: {e}")
+                    last_error = e
+                    if attempt < max_retries:
+                        wait_time = (2 ** attempt) + random.uniform(0, 1)
+                        logger.info(f"PROVOD IMAGE SYNC: Error, retrying {model} in {wait_time:.1f}s (attempt {attempt + 1}/{max_retries})")
+                        await asyncio.sleep(wait_time)
+                        continue
+                    break
+
+    # Все модели исчерпаны
+    if last_error is None:
+        last_error = Exception("Provod.ai image generation failed")
+    raise last_error
+
+
 async def create_image_task_async(
     image_prompt: str,
     chat_id: int,
@@ -164,51 +308,53 @@ async def create_image_task_async(
     caption: str,
 ) -> str:
     """
-    Create async image generation task via Kie.ai z-image API.
+    Create async image generation task via Provod.ai Images API.
     Returns task_id, saves context to DB for callback processing.
     """
     if not WEBHOOK_URL:
         raise Exception("WEBHOOK_URL not configured")
     
     headers = {
-        "Authorization": f"Bearer {KIE_API_KEY}",
+        "Authorization": f"Bearer {PROVOD_API_KEY}",
         "Content-Type": "application/json",
     }
     
-    callback_url = f"{WEBHOOK_URL}/api/kie-callback"
+    callback_url = f"{WEBHOOK_URL}/api/provod-callback"
     
     request_payload = {
-        "model": "z-image",
-        "callBackUrl": callback_url,
-        "input": {
-            "prompt": image_prompt,
-            "aspect_ratio": "1:1",
-        },
+        "model": PROVOD_IMAGE_MODEL,
+        "prompt": image_prompt,
+        "response_format": "url",
+        "n": 1,
     }
 
-    logger.info(f"KIE IMAGE: creating async task with z-image, callback={callback_url}")
+    logger.info(f"PROVOD IMAGE: creating task with {PROVOD_IMAGE_MODEL}")
     
-    timeout = aiohttp.ClientTimeout(total=10)
+    timeout = aiohttp.ClientTimeout(total=30)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         async with session.post(
-            "https://api.kie.ai/api/v1/jobs/createTask",
+            f"{PROVOD_BASE_URL}/images/generations",
             headers=headers,
             json=request_payload,
         ) as resp:
             if resp.status != 200:
                 error_text = await resp.text()
-                logger.error(f"KIE IMAGE: create task failed {resp.status}: {error_text}")
-                raise Exception(f"Kie.ai API returned {resp.status}")
+                logger.error(f"PROVOD IMAGE: generation failed {resp.status}: {error_text}")
+                raise Exception(f"Provod.ai API returned {resp.status}: {error_text}")
             result = await resp.json()
     
-    task_id = result.get("data", {}).get("taskId")
-    if not task_id:
-        logger.error(f"KIE IMAGE: no taskId in response: {result}")
-        raise Exception("No taskId in Kie.ai response")
+    # Извлекаем URL изображения из ответа
+    data = result.get("data", [])
+    if not data or not data[0].get("url"):
+        logger.error(f"PROVOD IMAGE: no image URL in response: {result}")
+        raise Exception("No image URL in Provod.ai response")
     
-    logger.info(f"KIE IMAGE: task created, taskId={task_id}")
+    image_url = data[0]["url"]
+    task_id = f"provod_{result.get('created', '')}_{chat_id}_{message_id}"
     
-    # Save context for callback
+    logger.info(f"PROVOD IMAGE: generated, URL={image_url[:80]}")
+    
+    # Сохраняем контекст для обработки результата
     save_pending_image_task(
         task_id=task_id,
         data={
@@ -216,6 +362,8 @@ async def create_image_task_async(
             "message_id": message_id,
             "payload": payload,
             "caption_for_db": caption,
+            "image_url": image_url,
+            "source": "provod",
         },
         ttl=300,  # 5 minutes
     )
@@ -411,6 +559,12 @@ async def _keep_uploading(bot: Bot, chat_id: int, stop_event: asyncio.Event) -> 
 def _friendly_error(e: Exception) -> str:
     """Return a short user-friendly error description without internal URLs or paths."""
     msg = str(e)
+    # Handle 503 Service Unavailable specifically
+    if "503" in msg or "Service Unavailable" in msg:
+        return "Сервис генерации временно недоступен (503)"
+    # Handle 400 Bad Request specifically
+    if "400" in msg or "Bad Request" in msg:
+        return "Неверный запрос к нейросети (400). Попробуйте другой стиль или повторите позже."
     # Hide any URL (starts with http)
     if "http" in msg:
         return "Нейросеть не ответила вовремя"
@@ -425,10 +579,59 @@ def _friendly_error(e: Exception) -> str:
     return clean if clean else "Неизвестная ошибка"
 
 
+async def _try_get_template_postcard(occasion_text: str, addressee: str, bot: Bot) -> bytes | None:
+    """
+    Try to get a template postcard for the given occasion.
+    Returns image bytes if successful, None otherwise.
+    """
+    occasion_lower = occasion_text.lower()
+    template_ids = _OCCASION_TO_TEMPLATE.get(occasion_lower, [])
+    
+    if not template_ids:
+        return None
+    
+    # Try each template ID until one works
+    for template_id in template_ids:
+        try:
+            file_id = get_template_file_id(template_id)
+            if not file_id:
+                logger.warning(f"Template {template_id} not uploaded yet")
+                continue
+            
+            # Get file info from Telegram
+            file_info = await bot.get_file(file_id)
+            if not file_info or not file_info.file_path:
+                logger.warning(f"Failed to get file info for template {template_id}")
+                continue
+            
+            # Download the file
+            file_url = f"https://api.telegram.org/file/bot{bot.token}/{file_info.file_path}"
+            timeout = aiohttp.ClientTimeout(total=30)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(file_url) as resp:
+                    if resp.status == 200:
+                        image_bytes = await resp.read()
+                        logger.info(f"Successfully loaded template postcard {template_id}")
+                        return image_bytes
+                    else:
+                        logger.warning(f"Failed to download template {template_id}: HTTP {resp.status}")
+        except Exception as e:
+            logger.error(f"Error loading template {template_id}: {e}")
+            continue
+    
+    return None
+
+
+async def _apply_template_text(image_bytes: bytes, addressee: str, occasion_text: str, font_name: str, is_custom: bool) -> bytes:
+    """Apply text overlay to a template postcard."""
+    text_to_draw = format_image_text(addressee, occasion_text, is_custom)
+    return apply_text_to_image(image_bytes, text_to_draw, font_name)
+
+
 async def generate_postcard(
     chat_id: int, message: types.Message, payload: dict, bot: Bot
 ):
-    """Generate postcard asynchronously using callback workflow."""
+    """Generate postcard synchronously using Provod.ai API with template fallback."""
     occasion = payload["occasion"]
     style = payload["style"]
     font_name = payload.get("font", "Comfortaa")
@@ -469,22 +672,83 @@ async def generate_postcard(
         else:
             caption_for_db = text_input.strip()
 
-        # Create async image generation task
-        task_id = await create_image_task_async(
-            image_prompt=image_prompt,
+        # Try to generate image with AI
+        image_bytes = None
+        used_template = False
+        try:
+            image_bytes = await generate_image_sync(image_prompt)
+        except Exception as e:
+            logger.warning(f"AI image generation failed, trying template fallback: {e}")
+            # Try to get a template postcard as fallback
+            template_bytes = await _try_get_template_postcard(occasion_text, addressee, bot)
+            if template_bytes:
+                image_bytes = await _apply_template_text(template_bytes, addressee, occasion_text, font_name, is_custom)
+                used_template = True
+                logger.info("Successfully used template postcard as fallback")
+            else:
+                # Re-raise the original error if no template available
+                raise
+        
+        if image_bytes is None:
+            raise Exception("Failed to generate or retrieve any image")
+        
+        # Apply text overlay if not already done (for AI-generated images)
+        if not used_template:
+            text_to_draw = format_image_text(addressee, occasion_text, is_custom)
+            logger.info(f"POSTCARD: applying text '{text_to_draw}'")
+            final_img_bytes = apply_text_to_image(image_bytes, text_to_draw, font_name)
+        else:
+            final_img_bytes = image_bytes
+        
+        # Delete waiting message
+        try:
+            await bot.delete_message(chat_id=chat_id, message_id=wait_msg.message_id)
+        except Exception:
+            pass
+        
+        # Send postcard
+        if used_template:
+            pm_caption = (
+                f"..., {caption_for_db}\n\n"
+                f"\U0001f4a1 <b>Открытка готова!</b> (использован шаблон)\n"
+                f"Чтобы отправить её с именем, напишите в любом чате:\n"
+                f"<code>@pozdravish_bot Имя</code>"
+            )
+        else:
+            pm_caption = (
+                f"..., {caption_for_db}\n\n"
+                f"\U0001f4a1 <b>Открытка готова!</b>\n"
+                f"Чтобы отправить её с именем, напишите в любом чате:\n"
+                f"<code>@pozdravish_bot Имя</code>"
+            )
+        
+        msg = await bot.send_photo(
             chat_id=chat_id,
-            message_id=wait_msg.message_id,
-            payload=payload,
-            caption=caption_for_db,
+            photo=BufferedInputFile(final_img_bytes, filename="postcard.jpg"),
+            caption=pm_caption,
+            parse_mode="HTML",
         )
         
-        logger.info(f"POSTCARD: async task created, taskId={task_id}, waiting for callback")
+        if msg and msg.photo:
+            save_postcard(chat_id, msg.photo[-1].file_id, caption_for_db)
+        
+        increment_generations()
+        add_credits(chat_id, -1)
+        
+        credits = get_credits(chat_id)
+        await bot.send_message(
+            chat_id=chat_id,
+            text=f"Осталось бесплатных открыток: <b>{credits}</b>",
+            parse_mode="HTML",
+        )
+        
+        logger.info(f"POSTCARD: sent successfully to chat_id={chat_id} (template={used_template})")
 
     except Exception as e:
         logger.error(f"generate_postcard error: {e}", exc_info=True)
         friendly = _friendly_error(e)
         await wait_msg.edit_text(
-            f"\U0001f614 Не удалось создать задачу генерации.\n"
+            f"\U0001f614 Не удалось создать открытку.\n"
             f"<b>Причина:</b> {friendly}\n"
             f"Ваш кредит <b>не списан</b>. Попробуйте ещё раз.",
             parse_mode="HTML",

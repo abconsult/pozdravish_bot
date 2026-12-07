@@ -41,6 +41,18 @@ To register the Telegram webhook after deploy:
 https://api.telegram.org/bot<TOKEN>/setWebhook?url=<VERCEL_URL>/api/webhook&secret_token=<WEBHOOK_SECRET>
 ```
 
+### Где размещено приложение
+
+| Компонент | Размещение | Детали |
+|---|---|---|
+| Исходный код | GitHub: `abconsult/pozdravish_bot` | ветка `main`, origin репозитория |
+| Приложение | **Vercel** (serverless, `@vercel/python`) | build: `api/index.py`, routes: `/api/webhook` и catch-all `(.*)` → `api/index.py` |
+| Состояние/кредиты | **Upstash Redis** (REST) | `user:*`, `pending_image:*`, `stats:*` |
+| Генерация изображений | Kie.ai (async callback) + ProTalk API | callback на `POST /api/kie-callback` |
+| Платежи | ЮКасса | env `YUKASSA_PROVIDER_TOKEN` |
+
+Ограничения площадки: Vercel засыпает функции при простое, таймаут 10 сек (hobby) — отсюда webhook-модель и асинхронная генерация через callback. Пуш в `main` → CI (`.github/workflows/ci.yml`: flake8 + pytest) → автодеплой на Vercel. Ручной деплой: `vercel --prod`.
+
 ## Architecture
 
 ```

@@ -36,6 +36,7 @@ from bot.database import (
     save_pending_image_task,
     get_template_file_id,
 )
+from bot.keyboards import build_share_keyboard
 
 logger = logging.getLogger(__name__)
 
@@ -711,15 +712,15 @@ async def generate_postcard(
             pm_caption = (
                 f"..., {caption_for_db}\n\n"
                 f"\U0001f4a1 <b>Открытка готова!</b> (использован шаблон)\n"
-                f"Чтобы отправить её с именем, напишите в любом чате:\n"
-                f"<code>@pozdravish_bot Имя</code>"
+                f"Нажмите кнопку ниже, чтобы отправить её в любой чат "
+                f"без набора имени бота."
             )
         else:
             pm_caption = (
                 f"..., {caption_for_db}\n\n"
                 f"\U0001f4a1 <b>Открытка готова!</b>\n"
-                f"Чтобы отправить её с именем, напишите в любом чате:\n"
-                f"<code>@pozdravish_bot Имя</code>"
+                f"Нажмите кнопку ниже, чтобы отправить её в любой чат "
+                f"без набора имени бота."
             )
         
         msg = await bot.send_photo(
@@ -727,6 +728,7 @@ async def generate_postcard(
             photo=BufferedInputFile(final_img_bytes, filename="postcard.jpg"),
             caption=pm_caption,
             parse_mode="HTML",
+            reply_markup=build_share_keyboard(addressee),
         )
         
         if msg and msg.photo:

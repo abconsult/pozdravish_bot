@@ -59,3 +59,20 @@ def build_text_mode_keyboard() -> ReplyKeyboardMarkup:
         resize_keyboard=True,
         one_time_keyboard=True
     )
+
+def build_share_keyboard(addressee: str = "") -> InlineKeyboardMarkup:
+    """Inline-кнопка «Отправить в чат» через switch_inline_query.
+
+    Telegram сам открывает выбор чата и подставляет в поле ввода
+    `@Pozdravish_bot <addressee>` — пользователю не нужно вручную
+    набирать имя бота на латинице.
+    """
+    query = addressee.strip()
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(
+                text="📤 Отправить в чат",
+                switch_inline_query=query,
+            )]
+        ]
+    )

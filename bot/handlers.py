@@ -122,7 +122,12 @@ def register_handlers(dp: Dispatcher, bot: Bot):
                 if not file_id:
                     continue
                 base_caption = (tmpl.get("caption") or "").strip()
-                final_caption = f"{name}, {base_caption}" if name else f"..., {base_caption}"
+                # При пустом запросе не подставляем «...,» — отдаём открытку как есть,
+                # чтобы панель @-результатов выглядела аккуратно.
+                if name:
+                    final_caption = f"{name}, {base_caption}"
+                else:
+                    final_caption = base_caption
                 results.append(
                     InlineQueryResultCachedPhoto(
                         id=f"tmpl-{idx}",
@@ -156,7 +161,10 @@ def register_handlers(dp: Dispatcher, bot: Bot):
             postcards = valid_postcards
             for idx, pc in enumerate(postcards):
                 caption_text = (pc.get("caption") or "").strip()
-                final_caption = f"{name}, {caption_text}" if name else f"..., {caption_text}"
+                if name:
+                    final_caption = f"{name}, {caption_text}"
+                else:
+                    final_caption = caption_text
                 results.append(
                     InlineQueryResultCachedPhoto(
                         id=f"user-{idx}",

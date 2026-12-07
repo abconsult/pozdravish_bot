@@ -105,6 +105,55 @@ def register_handlers(dp: Dispatcher, bot: Bot):
         set_user_state(chat_id, DEFAULT_STATE.copy())
         await message.answer("🧹 Состояние очищено. Начните заново с /start")
 
+    @dp.message(Command("upload_templates"))
+    async def upload_templates(message: types.Message):
+        """Admin command to upload template postcard images and save their file_ids.
+
+        Usage:
+        1. Send a photo with caption matching template id: march8-1, march8-2, march8-3, or birthday-1
+        2. Bot saves file_id to Redis and confirms.
+        3. After all 4 are uploaded, templates appear in inline mode.
+        """
+        if message.chat.id != ADMIN_ID:
+            return
+
+        if not message.photo:
+            # Show current status
+            from bot.database import get_all_template_file_ids
+            status = get_all_template_file_ids()
+            text = "📋 <b>Статус шаблонов:</b>\n\n"
+            for tid, fid in status.items():
+                text += f"{tid}: {'✅ ' + fid[:30] + '...' if fid else '❌ не загружен'}\n"
+            text += "\n<b>Как загрузить:</b> отправьте фото с подписью (caption) = id шаблона:\n"
+            text += "<code>march8-1</code>, <code>march8-2</code>, <code>march8-3</code>, <code>birthday-1</code>"
+            await message.answer(text, parse_mode="HTML")
+            return
+
+        # Get template_id from caption
+        template_id = (message.caption or "").strip()
+        valid_ids = {"march8-1", "march8-2", "march8-3", "birthday-1"}
+        if template_id not in valid_ids:
+            await message.answer(
+                f"❌ Неверный template_id: <code>{template_id}</code>\n"
+                f"Допустимые: {', '.join(valid_ids)}",
+                parse_mode="HTML"
+            )
+            return
+
+        # Get largest photo file_id
+        file_id = message.photo[-1].file_id
+
+        # Save to Redis
+        from bot.database import set_template_file_id
+        set_template_file_id(template_id, file_id)
+
+        await message.answer(
+            f"✅ <b>Шаблон сохранён!</b>\n"
+            f"ID: <code>{template_id}</code>\n"
+            f"file_id: <code>{file_id[:40]}...</code>",
+            parse_mode="HTML"
+        )
+
     # ---------------- INLINE MODE ----------------
 
     @dp.inline_query()
@@ -117,7 +166,9 @@ def register_handlers(dp: Dispatcher, bot: Bot):
             results = []
             logger.info(f"INLINE: TEMPLATE_POSTCARDS count={len(TEMPLATE_POSTCARDS)}")
             for idx, tmpl in enumerate(TEMPLATE_POSTCARDS):
-                file_id = tmpl.get("file_id") or ""
+                # Get file_id from Redis (uploaded via /upload_templates)
+                from bot.database import get_template_file_id
+                file_id = get_template_file_id(tmpl["id"]) or ""
                 logger.info(f"INLINE: tmpl[{idx}] id={tmpl.get('id')} file_id_len={len(file_id)}")
                 if not file_id:
                     continue

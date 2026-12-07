@@ -1,2 +1,22 @@
-.vercel
+# Секреты и окружение
+.env
 .env*
+!.env.example
+
+# Vercel
+.vercel
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# Локальные артефакты тестов
+pytest-cache-files-*/
+
+# ОС / редактор
+.DS_Store
+Thumbs.db

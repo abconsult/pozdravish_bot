@@ -13,7 +13,7 @@ from bot.database import (
     add_credits, pending_key, pop_pending, save_pending,
     record_new_user, get_total_users, get_total_generations,
     get_total_revenue, record_payment, get_all_users, is_user_exists,
-    get_postcards
+    get_postcards, claim_payment_charge, release_payment_charge
 )
 from bot.keyboards import (
     build_occasion_keyboard, build_style_keyboard,
@@ -135,6 +135,25 @@ def register_handlers(dp: Dispatcher, bot: Bot):
             logger.info(f"INLINE: fetching postcards for user_id={user_id}")
             postcards = get_postcards(user_id)
             logger.info(f"INLINE: postcards count={len(postcards)}")
+            
+            # Фильтруем битые file_id (пустые или слишком короткие)
+            valid_postcards = []
+            for pc in postcards:
+                fid = pc.get("file_id", "")
+                if fid and len(fid) > 50:  # реальные file_id длиннее 50 символов
+                    valid_postcards.append(pc)
+                else:
+                    logger.warning(f"INLINE: skipping invalid file_id={fid!r} for user {user_id}")
+            
+            if len(valid_postcards) != len(postcards):
+                logger.info(f"INLINE: filtered {len(postcards) - len(valid_postcards)} invalid postcards")
+                # Обновляем Redis, сохраняя только валидные
+                from bot.database import kv
+                key = f"user:{user_id}:postcards"
+                import json
+                kv.set(key, json.dumps(valid_postcards, ensure_ascii=False))
+            
+            postcards = valid_postcards
             for idx, pc in enumerate(postcards):
                 caption_text = (pc.get("caption") or "").strip()
                 final_caption = f"{name}, {caption_text}" if name else f"..., {caption_text}"
@@ -356,12 +375,29 @@ def register_handlers(dp: Dispatcher, bot: Bot):
 
     @dp.pre_checkout_query()
     async def pre_checkout(q: PreCheckoutQuery):
+        """Validate invoice payload and answer pre-checkout."""
+        try:
+            parts = q.invoice_payload.split(":")
+            if len(parts) != 3 or parts[0] != "pkg":
+                raise ValueError("bad payload")
+            n = int(parts[1])
+            if n not in PACKAGES:
+                raise ValueError("unknown package")
+            if q.currency != "RUB":
+                raise ValueError("wrong currency")
+            expected = PACKAGES[n]["amount"]
+            if q.total_amount != expected:
+                raise ValueError("wrong amount")
+        except Exception:
+            await q.answer(ok=False, error_message="Некорректная оплата. Попробуйте ещё раз.")
+            return
         await q.answer(ok=True)
 
     @dp.message(F.successful_payment)
     async def paid(message: types.Message):
         chat_id = message.chat.id
         invoice_payload = message.successful_payment.invoice_payload
+        charge_id = message.successful_payment.telegram_payment_charge_id
         try:
             prefix, n_str, _ = invoice_payload.split(":")
             if prefix != "pkg":
@@ -372,14 +408,29 @@ def register_handlers(dp: Dispatcher, bot: Bot):
         except Exception:
             await message.answer("Оплата прошла, но пакет не распознан. Напишите /start.")
             return
-        record_payment(PACKAGES[n]["rub"])
-        new_credits = add_credits(chat_id, n)
-        await message.answer(f"✅ Оплата успешна! Начислено {n} кредитов. Теперь доступно: {new_credits}")
-        pending = pop_pending(chat_id)
-        if pending:
-            await generate_postcard(chat_id, message, pending, bot)
-        else:
-            await message.answer("Выберите повод для новой открытки:", reply_markup=build_occasion_keyboard())
+
+        # Idempotency: skip if this charge was already processed
+        if not claim_payment_charge(charge_id):
+            logger.warning(f"DUPLICATE payment charge {charge_id} for chat {chat_id} — skipping")
+            # Still try to process pending generation if any
+            pending = pop_pending(chat_id)
+            if pending:
+                await generate_postcard(chat_id, message, pending, bot)
+            return
+
+        try:
+            record_payment(PACKAGES[n]["rub"])
+            new_credits = add_credits(chat_id, n)
+            await message.answer(f"✅ Оплата успешна! Начислено {n} кредитов. Теперь доступно: {new_credits}")
+            pending = pop_pending(chat_id)
+            if pending:
+                await generate_postcard(chat_id, message, pending, bot)
+            else:
+                await message.answer("Выберите повод для новой открытки:", reply_markup=build_occasion_keyboard())
+        except Exception:
+            # On failure, release the charge so a retry can be processed
+            release_payment_charge(charge_id)
+            raise
 
     @dp.message()
     async def text_input_and_route(message: types.Message):

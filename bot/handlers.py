@@ -110,7 +110,7 @@ def register_handlers(dp: Dispatcher, bot: Bot):
         """Admin command to upload template postcard images and save their file_ids.
 
         Usage:
-        1. Send a photo with caption matching template id: march8-1, march8-2, march8-3, or birthday-1
+        1. Send a photo with caption matching template id: template-1, template-2, template-3, or template-4
         2. Bot saves file_id to Redis and confirms.
         3. After all 4 are uploaded, templates appear in inline mode.
         """
@@ -125,13 +125,13 @@ def register_handlers(dp: Dispatcher, bot: Bot):
             for tid, fid in status.items():
                 text += f"{tid}: {'✅ ' + fid[:30] + '...' if fid else '❌ не загружен'}\n"
             text += "\n<b>Как загрузить:</b> отправьте фото с подписью (caption) = id шаблона:\n"
-            text += "<code>march8-1</code>, <code>march8-2</code>, <code>march8-3</code>, <code>birthday-1</code>"
+            text += "<code>template-1</code>, <code>template-2</code>, <code>template-3</code>, <code>template-4</code>"
             await message.answer(text, parse_mode="HTML")
             return
 
         # Get template_id from caption
         template_id = (message.caption or "").strip()
-        valid_ids = {"march8-1", "march8-2", "march8-3", "birthday-1"}
+        valid_ids = {"template-1", "template-2", "template-3", "template-4"}
         if template_id not in valid_ids:
             await message.answer(
                 f"❌ Неверный template_id: <code>{template_id}</code>\n"

@@ -64,8 +64,8 @@ _FONT_SIZE_MULTIPLIER: dict[str, float] = {
 
 # Map occasion text to template postcard IDs
 _OCCASION_TO_TEMPLATE: dict[str, list[str]] = {
-    "день рождения": ["birthday-1"],
-    "8 марта": ["march8-1", "march8-2", "march8-3"],
+    "день рождения": ["template-4"],
+    "8 марта": ["template-1", "template-2", "template-3"],
     "свадьбу": [],
     "рождение ребёнка": [],
     "завершение учёбы": [],

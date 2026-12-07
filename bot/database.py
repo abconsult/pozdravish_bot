@@ -211,10 +211,10 @@ def get_postcards(user_id: int) -> list:
 # ---------------------------------------------------------------------------
 # Template postcards — global, not per-user
 #
-# Telegram file_ids for the 3 permanent template images are stored once
+# Telegram file_ids for the 4 permanent template images are stored once
 # (via /upload_templates admin command) and reused indefinitely.
 # Key format:  template:file_id:{template_id}
-#              e.g.  template:file_id:birthday
+#              e.g.  template:file_id:template-1
 # ---------------------------------------------------------------------------
 
 def set_template_file_id(template_id: str, file_id: str) -> None:
@@ -249,7 +249,7 @@ def get_all_template_file_ids() -> dict[str, str | None]:
 
 
 def templates_are_ready() -> bool:
-    """Return True only if all 3 template file_ids are present in Redis.
+    """Return True only if all template file_ids are present in Redis.
 
     Used by the inline handler to decide whether to show templates or
     fall back to the switch_pm prompt.

@@ -32,6 +32,10 @@ def pending_image_key(task_id: str) -> str:
     """Redis key for storing pending image generation task data."""
     return f"pending_image:{task_id}"
 
+def paid_charge_key(telegram_payment_charge_id: str) -> str:
+    """Redis key marking a Telegram payment as processed (idempotency)."""
+    return f"paid_charge:{telegram_payment_charge_id}"
+
 
 # ---------------------------------------------------------------------------
 # Credits
@@ -129,6 +133,40 @@ def record_payment(amount_rub: int):
 def get_total_revenue() -> int:
     val = kv.get("stats:revenue")
     return int(val) if val else 0
+
+
+# ---------------------------------------------------------------------------
+# Payment idempotency
+#
+# Telegram may redeliver the same `successful_payment` update (webhook retries,
+# Vercel cold starts, user re-sent update). `telegram_payment_charge_id` is
+# unique per successful payment, so we use it as the idempotency key.
+# SET NX is atomic: only the first delivery gets True and credits the user.
+# ---------------------------------------------------------------------------
+
+def claim_payment_charge(telegram_payment_charge_id: str, ttl: int = 30 * 24 * 3600) -> bool:
+    """Atomically claim a payment charge.
+
+    Returns:
+        True  — charge is new and now marked as processed (proceed with crediting).
+        False — charge was already processed before (skip crediting).
+    """
+    if not telegram_payment_charge_id:
+        # Without a charge id we cannot deduplicate; process as before.
+        return True
+    key = paid_charge_key(telegram_payment_charge_id)
+    # upstash-redis returns "OK" on success or None when NX did not apply.
+    result = kv.set(key, "1", nx=True, ex=ttl)
+    return result is not None
+
+
+def release_payment_charge(telegram_payment_charge_id: str) -> None:
+    """Release a claimed charge so a later retry can be processed again.
+
+    Used if crediting fails after the claim, to avoid losing a paid purchase.
+    """
+    if telegram_payment_charge_id:
+        kv.delete(paid_charge_key(telegram_payment_charge_id))
 
 
 # ---------------------------------------------------------------------------

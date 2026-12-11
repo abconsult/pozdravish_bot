@@ -487,8 +487,8 @@ def _fit_font_and_wrap(
     multiplier = _FONT_SIZE_MULTIPLIER.get(font_name, 1.0)
     start_size = max(36, int(height * 0.16 * multiplier))
     min_size = 28
-    max_width = int(width * 0.84)
-    max_height = int(height * 0.48)
+    max_width = int(width * 0.60)
+    max_height = int(height * 0.40)
 
     for size in range(start_size, min_size - 1, -2):
         font = _load_font(primary_font_path, fallback_font_path, size)

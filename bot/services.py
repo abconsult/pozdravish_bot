@@ -42,6 +42,15 @@ logger = logging.getLogger(__name__)
 
 CUSTOM_OCCASION_PREFIX = "✏️ "
 
+
+def _strip_addressee_from_caption(caption: str, addressee: str) -> str:
+    """Remove leading 'Addressee, ' from caption if present (AI may include it)."""
+    if not caption or not addressee:
+        return caption
+    # Match: "Addressee, " or "Addressee,  " (case-insensitive, unicode-safe)
+    pattern = re.compile(rf"^\s*{re.escape(addressee.strip())}\s*,\s*", re.IGNORECASE)
+    return pattern.sub("", caption).strip()
+
 _OCCASION_DISPLAY_MAP: dict[str, str] = {
     # Явный перенос: на открытке «с Днём» и «Рождения!» — в две строки.
     "день рождения": "с Днём\nРождения",
@@ -670,6 +679,8 @@ async def generate_postcard(
                 context=text_input,
                 timeout_secs=5.0,
             )
+            # AI может включить имя адресата в текст, тогда инлайн подставит его дважды
+            caption_for_db = _strip_addressee_from_caption(caption_for_db, addressee)
             logger.info(f"POSTCARD: caption='{caption_for_db[:80]}'")
         else:
             caption_for_db = text_input.strip()

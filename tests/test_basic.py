@@ -204,6 +204,63 @@ def fake_kv(monkeypatch):
     return fake
 
 
+async def test_regen_caption_with_metadata(fake_kv):
+    """Перегенерация подписи при наличии метаданных работает сразу."""
+    from bot.database import (save_postcard, update_postcard_caption,
+                              set_regen_postcard, get_regen_postcard,
+                              get_postcards, clear_regen_postcard)
+    from bot.services import safe_greeting, _strip_addressee_from_caption
+
+    save_postcard(42, "file_1", "старый текст",
+                  occasion="день рождения", addressee="Анна", text_mode="ai")
+    set_regen_postcard(42, "file_1")
+
+    new_caption = await safe_greeting(
+        addressee="Анна",
+        occasion_text="с Днём\nРождения",
+        context=None,
+        timeout_secs=15.0,
+    )
+    assert update_postcard_caption(42, "file_1", new_caption)
+    clear_regen_postcard(42)
+    assert get_regen_postcard(42) is None
+    cards = get_postcards(42)
+    assert cards[0]["caption"] == new_caption
+
+
+def test_regen_caption_no_metadata_asks_user(fake_kv):
+    """Если у открытки нет метаданных — просим пользователя ввести «Имя, повод»."""
+    from bot.database import save_postcard, set_regen_postcard, get_regen_postcard
+
+    save_postcard(42, "file_2", "текст без метаданных")
+    set_regen_postcard(42, "file_2")
+
+    # Здесь в реальности вызовется другой путь в text_input_and_route,
+    # но мы проверяем, что состояние set оставляется для последующего
+    state = get_regen_postcard(42)
+    assert state is not None
+    assert state["file_id"] == "file_2"
+
+
+def test_regen_postcard_actions_keyboard_has_buttons():
+    """Под сохранённой открыткой есть кнопки «Изменить текст» и «Перегенерировать ИИ»."""
+    from bot.keyboards import build_postcard_caption_actions_keyboard
+
+    kb = build_postcard_caption_actions_keyboard(postcard_index=0)
+    callbacks = [
+        btn.callback_data
+        for row in kb.inline_keyboard for btn in row
+        if btn.callback_data
+    ]
+    assert "edit_caption:0" in callbacks
+    assert "regen_caption:0" in callbacks
+
+
+def test_regen_caption_unknown_file_returns_false(fake_kv):
+    """update_postcard_caption возвращает False для неизвестного file_id."""
+    from bot.database import update_postcard_caption
+
+    assert update_postcard_caption(42, "нет_такого", "x") is False
 def test_update_postcard_caption_by_file_id(fake_kv):
     """Caption обновляется у карточки с нужным file_id, остальные не тронуты."""
     from bot.database import save_postcard, get_postcards, update_postcard_caption

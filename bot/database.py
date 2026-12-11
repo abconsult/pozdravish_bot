@@ -27,6 +27,93 @@ def postcards_key(user_id: int) -> str:
 def editing_postcard_key(user_id: int) -> str:
     return f"user:{user_id}:editing_postcard"
 
+def regen_postcard_key(user_id: int) -> str:
+    return f"user:{user_id}:regen_postcard"
+
+# Saved postcard metadata for AI regeneration.
+# Stored alongside each postcard (as a JSON sub‑object) so that the
+# "re‑generate with AI" feature can produce a fresh caption without
+# asking the user for extra details.
+def postcard_metadata_key(file_id: str) -> str:
+    return f"postcard_meta:{file_id}"
+
+
+def save_postcard(user_id: int, file_id: str, caption: str,
+                  occasion: str | None = None,
+                  addressee: str | None = None,
+                  context: str | None = None,
+                  text_mode: str | None = None) -> None:
+    """Saves a generated postcard to the user's personal gallery (max 5).
+
+    Optional metadata fields are stored so that the AI can later re‑generate
+    the caption without asking the user for extra information.
+    """
+    key = postcards_key(user_id)
+    existing = kv.get(key)
+
+    if existing:
+        if isinstance(existing, str):
+            try:
+                cards = json.loads(existing)
+            except Exception:
+                cards = []
+        else:
+            cards = cards = []
+    else:
+        cards = []
+
+    # Build the new card entry (newest first).
+    card = {
+        "file_id": file_id,
+        "caption": caption,
+    }
+    if occasion is not None:
+        card["occasion"] = occasion
+    if addressee is not None:
+        card["addressee"] = addressee
+    if context is not None:
+        card["context"] = context
+    if text_mode is not None:
+        card["text_mode"] = text_mode
+
+    cards.insert(0, card)
+    cards = cards[:5]  # Keep only the most recent 5
+    kv.set(key, json.dumps(cards, ensure_ascii=False))
+
+
+def get_postcards(user_id: int) -> list:
+    """Returns the user's saved postcards (newest first, max 5).
+
+    Each card dict may contain the optional fields:
+        occasion, addressee, context, text_mode
+    in addition to ``file_id`` and ``caption``.
+    """
+    key = postcards_key(user_id)
+    val = kv.get(key)
+    if val:
+        if isinstance(val, str):
+            try:
+                return json.loads(val)
+            except Exception:
+                return []
+        return val
+    return []
+
+
+def update_postcard_caption(user_id: int, file_id: str, new_caption: str) -> bool:
+    """Replace caption of a saved postcard identified by file_id.
+
+    file_id (а не индекс в списке) — стабильный идентификатор: индексы
+    сдвигаются, когда появляется новая открытка.
+    """
+    cards = get_postcards(user_id)
+    for card in cards:
+        if card.get("file_id") == file_id:
+            card["caption"] = new_caption
+            kv.set(postcards_key(user_id), json.dumps(cards, ensure_ascii=False))
+            return True
+    return False
+
 def template_file_id_key(template_id: str) -> str:
     """Global Redis key for a template's Telegram file_id."""
     return f"template:file_id:{template_id}"
@@ -176,8 +263,16 @@ def release_payment_charge(telegram_payment_charge_id: str) -> None:
 # User inline-mode postcards (personal gallery, max 5)
 # ---------------------------------------------------------------------------
 
-def save_postcard(user_id: int, file_id: str, caption: str):
-    """Saves a generated postcard to the user's personal gallery (max 5)."""
+def save_postcard(user_id: int, file_id: str, caption: str,
+                  occasion: str | None = None,
+                  addressee: str | None = None,
+                  context: str | None = None,
+                  text_mode: str | None = None) -> None:
+    """Saves a generated postcard to the user's personal gallery (max 5).
+
+    Optional metadata fields are stored so that the AI can later re‑generate
+    the caption without asking the user for extra information.
+    """
     key = postcards_key(user_id)
     existing = kv.get(key)
 
@@ -192,10 +287,23 @@ def save_postcard(user_id: int, file_id: str, caption: str):
     else:
         cards = []
 
-    cards.insert(0, {"file_id": file_id, "caption": caption})
-    cards = cards[:5]  # Keep only the most recent 5
+    # Build the new card entry (newest first).
+    card = {
+        "file_id": file_id,
+        "caption": caption,
+    }
+    if occasion is not None:
+        card["occasion"] = occasion
+    if addressee is not None:
+        card["addressee"] = addressee
+    if context is not None:
+        card["context"] = context
+    if text_mode is not None:
+        card["text_mode"] = text_mode
 
-    kv.set(key, json.dumps(cards))
+    cards.insert(0, card)
+    cards = cards[:5]  # Keep only the most recent 5
+    kv.set(key, json.dumps(cards, ensure_ascii=False))
 
 def get_postcards(user_id: int) -> list:
     """Returns the user's saved postcards (newest first, max 5)."""
@@ -267,6 +375,34 @@ def get_editing_postcard(user_id: int) -> dict | None:
 
 def clear_editing_postcard(user_id: int) -> None:
     kv.delete(editing_postcard_key(user_id))
+
+
+def set_regen_postcard(user_id: int, file_id: str) -> None:
+    """Запоминает открытку, для которой запрошена перегенерация текста через ИИ."""
+    kv.set(regen_postcard_key(user_id), json.dumps({
+        "file_id": file_id,
+    }))
+
+
+def get_regen_postcard(user_id: int) -> dict | None:
+    """Return {'file_id'} or None."""
+    val = kv.get(regen_postcard_key(user_id))
+    if isinstance(val, bytes):
+        val = val.decode("utf-8", errors="ignore")
+    if not val:
+        return None
+    if isinstance(val, str):
+        try:
+            return json.loads(val)
+        except Exception:
+            return None
+    if isinstance(val, dict):
+        return val
+    return None
+
+
+def clear_regen_postcard(user_id: int) -> None:
+    kv.delete(regen_postcard_key(user_id))
 
 
 # ---------------------------------------------------------------------------

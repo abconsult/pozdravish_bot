@@ -94,10 +94,42 @@ def build_edit_caption_keyboard(postcard_index: int) -> InlineKeyboardMarkup:
     )
 
 
+def build_regenerate_ai_keyboard(postcard_index: int) -> InlineKeyboardMarkup:
+    """Кнопка «Перегенерировать ИИ» для сохранённой открытки."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[
+            InlineKeyboardButton(
+                text="✨ Перегенерировать ИИ",
+                callback_data=f"regen_caption:{postcard_index}",
+            )
+        ]]
+    )
+
+
+def build_postcard_caption_actions_keyboard(postcard_index: int) -> InlineKeyboardMarkup:
+    """Под сохранённой открыткой: «Изменить текст» + «Перегенерировать ИИ»."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(
+                text="✏️ Изменить текст",
+                callback_data=f"edit_caption:{postcard_index}",
+            )],
+            [InlineKeyboardButton(
+                text="✨ Перегенерировать ИИ",
+                callback_data=f"regen_caption:{postcard_index}",
+            )],
+        ]
+    )
+
+
+
 def build_postcard_actions_keyboard(addressee: str = "", postcard_index: int = 0) -> InlineKeyboardMarkup:
-    """Кнопки под свежей открыткой: отправить в чат + изменить текст подписи."""
+    """Кнопки под свежей открыткой: отправить в чат + изменить текст подписи
+    + перегенерировать подпись ИИ (новой открытке метаданные известны,
+    регенерация работает сразу).
+    """
     share = build_share_keyboard(addressee)
-    edit = build_edit_caption_keyboard(postcard_index)
+    edit = build_postcard_caption_actions_keyboard(postcard_index)
     return InlineKeyboardMarkup(
         inline_keyboard=share.inline_keyboard + edit.inline_keyboard
     )

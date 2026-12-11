@@ -682,8 +682,21 @@ async def generate_postcard(
             # AI может включить имя адресата в текст, тогда инлайн подставит его дважды
             caption_for_db = _strip_addressee_from_caption(caption_for_db, addressee)
             logger.info(f"POSTCARD: caption='{caption_for_db[:80]}'")
+            # Сохраняем метаданные, чтобы ИИ мог перегенерировать текст позже
+            card_meta = {
+                "occasion": occasion_text,
+                "addressee": addressee,
+                "context": text_input,
+                "text_mode": text_mode,
+            }
         else:
             caption_for_db = text_input.strip()
+            card_meta = {
+                "occasion": occasion_text,
+                "addressee": addressee,
+                "context": text_input,
+                "text_mode": text_mode,
+            }
 
         # Try to generate image with AI
         image_bytes = None
@@ -744,7 +757,7 @@ async def generate_postcard(
         )
         
         if msg and msg.photo:
-            save_postcard(chat_id, msg.photo[-1].file_id, caption_for_db)
+            save_postcard(chat_id, msg.photo[-1].file_id, caption_for_db, **card_meta)
         
         increment_generations()
         add_credits(chat_id, -1)
@@ -859,7 +872,10 @@ async def process_kie_callback(
             )
             
             if msg and msg.photo:
-                save_postcard(chat_id, msg.photo[-1].file_id, caption_for_db)
+                save_postcard(chat_id, msg.photo[-1].file_id, caption_for_db,
+                              occasion=occasion_text, addressee=addressee,
+                              context=payload.get('text_input'),
+                              text_mode=payload.get('text_mode', 'ai'))
             
             increment_generations()
             add_credits(chat_id, -1)

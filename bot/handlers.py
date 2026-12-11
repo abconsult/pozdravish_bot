@@ -16,14 +16,16 @@ from bot.database import (
     get_total_revenue, record_payment, get_all_users, is_user_exists,
     get_postcards, claim_payment_charge, release_payment_charge,
     update_postcard_caption, set_editing_postcard, get_editing_postcard,
-    clear_editing_postcard
+    clear_editing_postcard,
+    set_regen_postcard, get_regen_postcard, clear_regen_postcard
 )
 from bot.keyboards import (
     build_occasion_keyboard, build_style_keyboard,
     build_font_keyboard, build_packages_keyboard, build_text_mode_keyboard,
-    build_edit_caption_keyboard
+    build_edit_caption_keyboard, build_regenerate_ai_keyboard,
+    build_postcard_caption_actions_keyboard
 )
-from bot.services import generate_postcard
+from bot.services import generate_postcard, safe_greeting, _strip_addressee_from_caption
 
 logger = logging.getLogger(__name__)
 
@@ -325,7 +327,7 @@ def register_handlers(dp: Dispatcher, bot: Bot):
 
     @dp.message(Command("mypostcards"))
     async def my_postcards(message: types.Message):
-        """Список сохранённых открыток; под каждой — кнопка «Изменить текст»."""
+        """Список сохранённых открыток; под каждой — кнопки редактирования."""
         chat_id = message.chat.id
         cards = get_postcards(chat_id)
         if not cards:
@@ -333,7 +335,7 @@ def register_handlers(dp: Dispatcher, bot: Bot):
                 "У вас пока нет сохранённых открыток. Создайте первую через /start."
             )
             return
-        await message.answer("Ваши открытки (под каждой — кнопка «✏️ Изменить текст»):")
+        await message.answer("Ваши открытки (под каждой — кнопки «✏️ Изменить текст» и «✨ Перегенерировать ИИ»):")
         for idx, card in enumerate(cards):
             caption = (card.get("caption") or "").strip()
             shown = caption[:120] + ("…" if len(caption) > 120 else "")
@@ -341,7 +343,7 @@ def register_handlers(dp: Dispatcher, bot: Bot):
                 await message.answer_photo(
                     photo=card.get("file_id", ""),
                     caption=f"{idx + 1}. {shown}" if shown else f"{idx + 1}.",
-                    reply_markup=build_edit_caption_keyboard(idx),
+                    reply_markup=build_postcard_caption_actions_keyboard(idx),
                 )
             except Exception as e:
                 logger.warning(f"mypostcards: failed to send card {idx} for {chat_id}: {e}")
@@ -393,6 +395,92 @@ def register_handlers(dp: Dispatcher, bot: Bot):
             "подставится автоматически, текст на самой картинке не меняется."
         )
         await query.message.answer(text, parse_mode="HTML")
+
+    @dp.callback_query(F.data.startswith("regen_caption:"))
+    async def regen_caption_start(query: CallbackQuery):
+        """Нажата «Перегенерировать ИИ»: запомнить открытку и сгенерировать новый текст."""
+        chat_id = query.message.chat.id
+        try:
+            idx = int(query.data.split(":", 1)[1])
+        except (ValueError, IndexError):
+            await query.answer("Некорректная кнопка.", show_alert=True)
+            return
+        cards = get_postcards(chat_id)
+        if idx < 0 or idx >= len(cards):
+            await query.answer(
+                "Открытка не найдена. Откройте список командой /mypostcards.",
+                show_alert=True,
+            )
+            return
+        card = cards[idx]
+        msg_caption = query.message.caption or ""
+        card_caption = card.get("caption") or ""
+        if card_caption and msg_caption and card_caption not in msg_caption:
+            for j, other in enumerate(cards):
+                other_caption = other.get("caption") or ""
+                if other_caption and other_caption in msg_caption:
+                    idx, card = j, other
+                    break
+
+        file_id = card.get("file_id", "")
+        set_regen_postcard(chat_id, file_id)
+
+        # Проверяем наличие метаданных для полной автогенерации
+        occasion = card.get("occasion")
+        addressee = card.get("addressee")
+        context = card.get("context")
+        text_mode = card.get("text_mode")
+
+        if occasion and addressee and text_mode == "ai":
+            # Метаданные есть — сразу генерируем
+            await query.answer("✨ Генерирую новый текст...")
+            try:
+                new_caption = await safe_greeting(
+                    addressee=addressee,
+                    occasion_text=occasion,
+                    context=context,
+                    timeout_secs=15.0,
+                )
+                new_caption = _strip_addressee_from_caption(new_caption, addressee)
+                if update_postcard_caption(chat_id, file_id, new_caption):
+                    clear_regen_postcard(chat_id)
+                    # Обновить подпись исходного сообщения
+                    src_full = msg_caption
+                    if card_caption and card_caption in src_full:
+                        new_full = src_full.replace(card_caption, html.escape(new_caption), 1)
+                    else:
+                        new_full = f"..., {html.escape(new_caption)}"
+                    try:
+                        await bot.edit_message_caption(
+                            chat_id=chat_id,
+                            message_id=query.message.message_id,
+                            caption=new_full,
+                            parse_mode="HTML",
+                        )
+                    except Exception as e:
+                        logger.warning(f"regen caption: failed to update source message: {e}")
+                    await query.message.answer(
+                        f"✅ Текст перегенерирован ИИ:\n<i>{html.escape(new_caption)}</i>\n\n"
+                        f"Новый текст будет подставлен при отправке через @-панель.",
+                        parse_mode="HTML",
+                    )
+                else:
+                    clear_regen_postcard(chat_id)
+                    await query.answer("Не удалось обновить открытку.", show_alert=True)
+            except Exception as e:
+                clear_regen_postcard(chat_id)
+                logger.error(f"regen caption error: {e}")
+                await query.answer("Ошибка генерации. Попробуйте ещё раз.", show_alert=True)
+        else:
+            # Нет метаданных — просим пользователя ввести «Имя, повод»
+            clear_regen_postcard(chat_id)
+            await query.answer()
+            await query.message.answer(
+                "ℹ️ Для этой открытки нет сохранённых данных (она создана до обновления бота).\n\n"
+                "Напишите одной строкой: <b>Имя, повод</b> (например: <i>Мария, день рождения</i>).\n"
+                "ИИ сгенерирует новый текст.",
+                parse_mode="HTML",
+            )
 
     @dp.message(F.text.in_(OCCASIONS))
     async def choose_occasion(message: types.Message):
@@ -583,6 +671,7 @@ def register_handlers(dp: Dispatcher, bot: Bot):
             return
 
         # 0. Редактирование подписи сохранённой открытки (кнопка «Изменить текст»)
+        # 0. Редактирование подписи сохранённой открытки (кнопка «Изменить текст»)
         editing = get_editing_postcard(chat_id)
         if editing:
             file_id = editing.get("file_id") or ""
@@ -618,6 +707,45 @@ def register_handlers(dp: Dispatcher, bot: Bot):
                 "✅ Текст открытки обновлён! Новый текст будет подставлен "
                 "при отправке через @-панель."
             )
+            return
+
+        # 0b. Перегенерация текста для старых открыток без метаданных
+        # Пользователь ввёл «Имя, повод» после нажатия «Перегенерировать ИИ»
+        regen = get_regen_postcard(chat_id)
+        if regen:
+            file_id = regen.get("file_id") or ""
+            # Парсим «Имя, повод»
+            parts = [p.strip() for p in text_input.split(",", 1)]
+            if len(parts) != 2 or not parts[0] or not parts[1]:
+                await message.answer(
+                    "❌ Формат: <b>Имя, повод</b> (например: <i>Мария, день рождения</i>).",
+                    parse_mode="HTML",
+                )
+                return
+            addressee_manual, occasion_manual = parts
+            await message.answer("✨ Генерирую новый текст...")
+            try:
+                new_caption = await safe_greeting(
+                    addressee=addressee_manual,
+                    occasion_text=occasion_manual,
+                    context=None,
+                    timeout_secs=15.0,
+                )
+                new_caption = _strip_addressee_from_caption(new_caption, addressee_manual)
+                if update_postcard_caption(chat_id, file_id, new_caption):
+                    clear_regen_postcard(chat_id)
+                    await message.answer(
+                        f"✅ Текст перегенерирован ИИ:\n<i>{html.escape(new_caption)}</i>\n\n"
+                        f"Новый текст будет подставлен при отправке через @-панель.",
+                        parse_mode="HTML",
+                    )
+                else:
+                    clear_regen_postcard(chat_id)
+                    await message.answer("Не удалось обновить открытку. Откройте список командой /mypostcards.")
+            except Exception as e:
+                clear_regen_postcard(chat_id)
+                logger.error(f"regen caption (manual) error: {e}")
+                await message.answer("Ошибка генерации. Попробуйте ещё раз.")
             return
 
         # 1. Пользователь вводит название собственного повода

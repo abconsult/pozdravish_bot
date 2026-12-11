@@ -83,9 +83,11 @@ for _ in range(65):
     d.ellipse([cx-r, cy-r, cx+r, cy+r], fill=col)
 img = overlay(img, (0, 0, 0, 90))
 d = ImageDraw.Draw(img)
-centered(d, W, H//2-58, "С Днём Рождения!", font(62),
+centered(d, W, H//2-78, "С Днём", font(56),
          shadow=(120,40,0,180), fill=(255,255,255,255))
-centered(d, W, H//2+22, "✨  🎂  ✨", font(28), fill=(255,240,160,255))
+centered(d, W, H//2-14, "Рождения!", font(56),
+         shadow=(120,40,0,180), fill=(255,255,255,255))
+centered(d, W, H//2+48, "✨  🎂  ✨", font(28), fill=(255,240,160,255))
 path = os.path.join(OUT_DIR, "birthday.jpg")
 img.save(path, "JPEG", quality=92)
 print(f"✅  birthday.jpg  →  {path}")

@@ -43,9 +43,10 @@ def test_format_image_text_standard():
     """Standard occasions are mapped to localised greeting strings.
 
     Spaces inside the display phrase are replaced with non-breaking spaces
-    (\u00a0) so the overlay renderer keeps phrases on one line.
+    (\u00a0) except for the explicit newline after «Днём» in the birthday
+    phrase, which must produce two lines on the postcard.
     """
-    assert format_image_text("Мария", "день рождения", is_custom=False) == "Мария, с\u00a0Днём\u00a0Рождения!"
+    assert format_image_text("Мария", "день рождения", is_custom=False) == "Мария, с\u00a0Днём\nРождения!"
     assert format_image_text("Алексей", "свадьбу", is_custom=False) == "Алексей, с\u00a0Днём\u00a0Свадьбы!"
 
 
@@ -56,9 +57,10 @@ def test_format_image_text_fallback():
 
 def test_format_image_text_all_standard_occasions():
     """All occasions in _OCCASION_DISPLAY_MAP are handled correctly."""
-    # Spaces inside display phrases are non-breaking (\u00a0) — see format_image_text
+    # Spaces inside display phrases are non-breaking (\u00a0), except the
+    # birthday phrase which ends with an explicit newline (two lines).
     cases = {
-        "день рождения": "с\u00a0Днём\u00a0Рождения",
+        "день рождения": "с\u00a0Днём\nРождения",
         "свадьбу": "с\u00a0Днём\u00a0Свадьбы",
         "рождение ребёнка": "с\u00a0Новорожденным",
         "новый год": "с\u00a0Новым\u00a0годом",

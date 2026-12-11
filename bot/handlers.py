@@ -357,12 +357,12 @@ def register_handlers(dp: Dispatcher, bot: Bot):
                     preview_bytes = f.read()
                 await message.answer_photo(
                     photo=BufferedInputFile(preview_bytes, filename="fonts_preview.jpg"),
-                    caption="Отлично! Теперь выберите шрифт для надписи:",
+                    caption="Отлично! Теперь выберите шрифт для надписи кнопками внизу экрана (на картинке образцы шрифтов):",
                     reply_markup=build_font_keyboard()
                 )
             except Exception as e:
                 logger.warning(f"Failed to send font preview image: {e}")
-                await message.answer("Отлично! Теперь выберите шрифт для надписи:", reply_markup=build_font_keyboard())
+                await message.answer("Отлично! Теперь выберите шрифт для надписи кнопками внизу экрана (на картинке образцы шрифтов):", reply_markup=build_font_keyboard())
         except Exception as e:
             logger.error(f"CRITICAL ERROR in choose_style: {e}")
             logger.error(tb.format_exc())
@@ -394,18 +394,21 @@ def register_handlers(dp: Dispatcher, bot: Bot):
             return
         mode = "ai" if message.text == "✨ Сгенерировать ИИ" else "custom"
         st["text_mode"] = mode
-        st["ai_context"] = None
+        # Для AI шаг контекста пропускаем: "" — маркер «пропущено»
+        # (None означал бы «ждём ввод текста», как в custom-режиме).
+        st["ai_context"] = "" if mode == "ai" else None
         st["addressee"] = None
         set_user_state(chat_id, st)
         if mode == "ai":
-            prompt = (
-                "Напишите коротко, <b>для кого это поздравление и какие есть пожелания</b>."
+            # Пропускаем шаг контекста — ИИ напишет поздравление сам по поводу и имени
+            await message.answer(
+                "Теперь напишите <b>имя адресата</b> (как его вывести на открытке):",
+                parse_mode="HTML",
+                reply_markup=types.ReplyKeyboardRemove(),
             )
         else:
-            prompt = (
-                "Напишите свой текст поздравления."
-            )
-        await message.answer(prompt, reply_markup=types.ReplyKeyboardRemove(), parse_mode="HTML")
+            prompt = "Напишите свой текст поздравления."
+            await message.answer(prompt, reply_markup=types.ReplyKeyboardRemove(), parse_mode="HTML")
 
     @dp.callback_query(F.data.startswith("buy:"))
     async def buy_package(query: CallbackQuery):
@@ -518,17 +521,9 @@ def register_handlers(dp: Dispatcher, bot: Bot):
             await message.answer("Давайте начнём заново: выберите повод.", reply_markup=build_occasion_keyboard())
             return
 
-        # 3а. Режим AI: получаем контекст ("для кого и какие пожелания")
-        if st["text_mode"] == "ai" and st.get("ai_context") is None:
-            if len(text_input) > 300:
-                await message.answer("Слишком длинное описание. Уложитесь, пожалуйста, в 300 символов.")
-                return
-            st["ai_context"] = text_input
-            set_user_state(chat_id, st)
-            await message.answer("Теперь напишите <b>имя адресата</b> (как его вывести на открытке):", parse_mode="HTML")
-            return
-
-        # 3б. Режим Custom: получаем текст поздравления (xранится в ai_context)
+        # 3. Режим Custom: получаем текст поздравления (хранится в ai_context).
+        # Режим AI шаг контекста пропускает: ai_context == "" (см. choose_text_mode),
+        # поэтому сразу идём к шагу 4 — вводу имени адресата.
         if st["text_mode"] == "custom" and st.get("ai_context") is None:
             if len(text_input) > MAX_CUSTOM_TEXT_LENGTH:
                 await message.answer(
@@ -554,7 +549,9 @@ def register_handlers(dp: Dispatcher, bot: Bot):
                 "style": st["style"],
                 "font": st["font"],
                 "text_mode": st["text_mode"],
-                "text_input": st["ai_context"],  # для ai — контекст, для custom — текст
+                # для ai — контекст ("" = пропущен), для custom — текст;
+                # or "" страхует от старого состояния ai_context=None
+                "text_input": st.get("ai_context") or "",
                 "addressee": text_input,
             }
             set_user_state(chat_id, DEFAULT_STATE.copy())

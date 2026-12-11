@@ -194,9 +194,9 @@ def _image_model_params(model: str) -> dict:
     # Модели, принимающие только size=1024x1024 (flux-3-image, qwen-image-3)
     if any(k in m for k in ("flux", "qwen")):
         return {"size": "1024x1024", "response_format": "b64_json"}
-    # Gemini image-модели: aspect_ratio + resolution
+    # Gemini image-модели: size=1024x1024 (квадрат), как у Flux
     if "gemini" in m:
-        return {"aspect_ratio": "3:4", "resolution": "1K", "response_format": "b64_json"}
+        return {"size": "1024x1024", "response_format": "b64_json"}
     # OpenAI gpt-image-*: aspect_ratio
     if "gpt-image" in m:
         return {"aspect_ratio": "3:4", "response_format": "b64_json"}

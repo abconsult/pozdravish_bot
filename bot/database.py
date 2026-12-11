@@ -334,6 +334,24 @@ def update_postcard_caption(user_id: int, file_id: str, new_caption: str) -> boo
     return False
 
 
+def delete_postcard(user_id: int, file_id: str) -> bool:
+    """Удаляет сохранённую открытку пользователя по file_id.
+
+    Возвращает True, если открытка найдена и удалена. Кредиты при удалении
+    не возвращаются: открытка уже была сгенерирована и использована.
+    """
+    cards = get_postcards(user_id)
+    remaining = [card for card in cards if card.get("file_id") != file_id]
+    if len(remaining) == len(cards):
+        return False
+
+    if remaining:
+        kv.set(postcards_key(user_id), json.dumps(remaining, ensure_ascii=False))
+    else:
+        kv.delete(postcards_key(user_id))
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Editing a saved postcard caption
 #

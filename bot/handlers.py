@@ -15,7 +15,7 @@ from bot.database import (
     record_new_user, get_total_users, get_total_generations,
     get_total_revenue, record_payment, get_all_users, is_user_exists,
     get_postcards, claim_payment_charge, release_payment_charge,
-    update_postcard_caption, set_editing_postcard, get_editing_postcard,
+    update_postcard_caption, delete_postcard, set_editing_postcard, get_editing_postcard,
     clear_editing_postcard,
     set_regen_postcard, get_regen_postcard, clear_regen_postcard
 )
@@ -335,7 +335,7 @@ def register_handlers(dp: Dispatcher, bot: Bot):
                 "У вас пока нет сохранённых открыток. Создайте первую через /start."
             )
             return
-        await message.answer("Ваши открытки (под каждой — кнопки «✏️ Изменить текст» и «✨ Перегенерировать ИИ»):")
+        await message.answer("Ваши открытки (под каждой — кнопки «✏️ Изменить текст», «✨ Перегенерировать ИИ» и «🗑 Удалить»):")
         for idx, card in enumerate(cards):
             caption = (card.get("caption") or "").strip()
             shown = caption[:120] + ("…" if len(caption) > 120 else "")
@@ -481,6 +481,49 @@ def register_handlers(dp: Dispatcher, bot: Bot):
                 "ИИ сгенерирует новый текст.",
                 parse_mode="HTML",
             )
+
+    @dp.callback_query(F.data.startswith("delete_caption:"))
+    async def delete_caption_start(query: CallbackQuery):
+        """Нажата «Удалить»: удалить именно эту сохранённую открытку."""
+        chat_id = query.message.chat.id
+        try:
+            idx = int(query.data.split(":", 1)[1])
+        except (ValueError, IndexError):
+            await query.answer("Некорректная кнопка.", show_alert=True)
+            return
+
+        cards = get_postcards(chat_id)
+        if idx < 0 or idx >= len(cards):
+            await query.answer(
+                "Открытка не найдена. Откройте список командой /mypostcards.",
+                show_alert=True,
+            )
+            return
+
+        card = cards[idx]
+        # Индексы могут сдвинуться после появления новых открыток. Подпись
+        # исходного сообщения в /mypostcards содержит порядковый номер и
+        # caption, но caption может повторяться, поэтому сверяемся с ним
+        # как с дополнительной подсказкой, а удаляем уже по file_id.
+        msg_caption = query.message.caption or ""
+        card_caption = card.get("caption") or ""
+        if card_caption and msg_caption and card_caption not in msg_caption:
+            for other in cards:
+                other_caption = other.get("caption") or ""
+                if other_caption and other_caption in msg_caption:
+                    card = other
+                    break
+
+        file_id = card.get("file_id", "")
+        if not delete_postcard(chat_id, file_id):
+            await query.answer("Не удалось удалить открытку.", show_alert=True)
+            return
+
+        await query.answer("🗑 Открытка удалена")
+        try:
+            await query.message.delete()
+        except Exception as e:
+            logger.warning(f"delete caption: failed to delete source message: {e}")
 
     @dp.message(F.text.in_(OCCASIONS))
     async def choose_occasion(message: types.Message):

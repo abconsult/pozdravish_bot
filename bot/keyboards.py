@@ -107,7 +107,7 @@ def build_regenerate_ai_keyboard(postcard_index: int) -> InlineKeyboardMarkup:
 
 
 def build_postcard_caption_actions_keyboard(postcard_index: int) -> InlineKeyboardMarkup:
-    """Под сохранённой открыткой: «Изменить текст» + «Перегенерировать ИИ»."""
+    """Под сохранённой открыткой: изменить текст, перегенерировать ИИ, удалить."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(
@@ -117,6 +117,10 @@ def build_postcard_caption_actions_keyboard(postcard_index: int) -> InlineKeyboa
             [InlineKeyboardButton(
                 text="✨ Перегенерировать ИИ",
                 callback_data=f"regen_caption:{postcard_index}",
+            )],
+            [InlineKeyboardButton(
+                text="🗑 Удалить",
+                callback_data=f"delete_caption:{postcard_index}",
             )],
         ]
     )

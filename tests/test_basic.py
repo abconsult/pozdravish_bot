@@ -254,6 +254,7 @@ def test_regen_postcard_actions_keyboard_has_buttons():
     ]
     assert "edit_caption:0" in callbacks
     assert "regen_caption:0" in callbacks
+    assert "delete_caption:0" in callbacks
 
 
 def test_regen_caption_unknown_file_returns_false(fake_kv):
@@ -312,6 +313,7 @@ def test_postcard_actions_keyboard_has_edit_button():
         if btn.callback_data
     ]
     assert "edit_caption:0" in callbacks
+    assert "delete_caption:0" in callbacks
     # Кнопка отправки — switch_inline_query с именем адресата
     queries = [
         btn.switch_inline_query
@@ -319,3 +321,36 @@ def test_postcard_actions_keyboard_has_edit_button():
         if btn.switch_inline_query
     ]
     assert queries == ["Мария"]
+
+
+def test_delete_postcard_by_file_id(fake_kv):
+    """Удаляется только нужная открытка, остальные остаются в галерее."""
+    from bot.database import save_postcard, get_postcards, delete_postcard
+
+    save_postcard(42, "file_old", "старая открытка")
+    save_postcard(42, "file_new", "новая открытка")
+
+    assert delete_postcard(42, "file_old")
+
+    cards = get_postcards(42)
+    assert [card["file_id"] for card in cards] == ["file_new"]
+
+
+def test_delete_postcard_unknown_file_returns_false(fake_kv):
+    """Несуществующая открытка не удаляется и возвращает False."""
+    from bot.database import save_postcard, get_postcards, delete_postcard
+
+    save_postcard(42, "file_1", "текст")
+
+    assert delete_postcard(42, "нет_такого") is False
+    assert [card["file_id"] for card in get_postcards(42)] == ["file_1"]
+
+
+def test_delete_last_postcard_clears_gallery(fake_kv):
+    """После удаления последней открытки галерея становится пустой."""
+    from bot.database import save_postcard, get_postcards, delete_postcard
+
+    save_postcard(42, "file_1", "единственная открытка")
+
+    assert delete_postcard(42, "file_1")
+    assert get_postcards(42) == []

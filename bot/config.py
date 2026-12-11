@@ -24,8 +24,8 @@ MAX_CUSTOM_TEXT_LENGTH = 300  # Maximum characters allowed for custom greeting t
 
 PACKAGES = {
     3:  {"rub": 90,  "amount": 9000,  "label": "Пакет: 3 открытки"},
-    5:  {"rub": 150, "amount": 15000, "label": "Пакет: 5 открыток"},
-    10: {"rub": 300, "amount": 30000, "label": "Пакет: 10 открыток"},
+    5:  {"rub": 100, "amount": 10000, "label": "Пакет: 5 открыток"},
+    10: {"rub": 150, "amount": 15000, "label": "Пакет: 10 открыток"},
 }
 
 OCCASIONS = [

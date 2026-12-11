@@ -161,7 +161,7 @@ async def safe_greeting(
     addressee: str,
     occasion_text: str,
     context: str | None,
-    timeout_secs: float = 5.0,
+    timeout_secs: float = 15.0,
 ) -> str:
     local_fallback = _OCCASION_CAPTION_FALLBACK.get(
         occasion_text.lower(),
@@ -677,7 +677,7 @@ async def generate_postcard(
                 addressee=addressee,
                 occasion_text=occasion_text,
                 context=text_input,
-                timeout_secs=5.0,
+                timeout_secs=15.0,
             )
             # AI может включить имя адресата в текст, тогда инлайн подставит его дважды
             caption_for_db = _strip_addressee_from_caption(caption_for_db, addressee)

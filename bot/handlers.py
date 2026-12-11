@@ -325,7 +325,7 @@ def register_handlers(dp: Dispatcher, bot: Bot):
             parse_mode="HTML",
         )
 
-    @dp.message(Command("mypostcards"))
+    @dp.message(Command("mycards"))
     async def my_postcards(message: types.Message):
         """Список сохранённых открыток; под каждой — кнопки редактирования."""
         chat_id = message.chat.id
@@ -346,7 +346,7 @@ def register_handlers(dp: Dispatcher, bot: Bot):
                     reply_markup=build_postcard_caption_actions_keyboard(idx),
                 )
             except Exception as e:
-                logger.warning(f"mypostcards: failed to send card {idx} for {chat_id}: {e}")
+                logger.warning(f"mycards: failed to send card {idx} for {chat_id}: {e}")
 
     @dp.callback_query(F.data.startswith("edit_caption:"))
     async def edit_caption_start(query: CallbackQuery):
@@ -360,7 +360,7 @@ def register_handlers(dp: Dispatcher, bot: Bot):
         cards = get_postcards(chat_id)
         if idx < 0 or idx >= len(cards):
             await query.answer(
-                "Открытка не найдена. Откройте список командой /mypostcards.",
+                "Открытка не найдена. Откройте список командой /mycards.",
                 show_alert=True,
             )
             return
@@ -408,7 +408,7 @@ def register_handlers(dp: Dispatcher, bot: Bot):
         cards = get_postcards(chat_id)
         if idx < 0 or idx >= len(cards):
             await query.answer(
-                "Открытка не найдена. Откройте список командой /mypostcards.",
+                "Открытка не найдена. Откройте список командой /mycards.",
                 show_alert=True,
             )
             return
@@ -495,14 +495,14 @@ def register_handlers(dp: Dispatcher, bot: Bot):
         cards = get_postcards(chat_id)
         if idx < 0 or idx >= len(cards):
             await query.answer(
-                "Открытка не найдена. Откройте список командой /mypostcards.",
+                "Открытка не найдена. Откройте список командой /mycards.",
                 show_alert=True,
             )
             return
 
         card = cards[idx]
         # Индексы могут сдвинуться после появления новых открыток. Подпись
-        # исходного сообщения в /mypostcards содержит порядковый номер и
+        # исходного сообщения в /mycards содержит порядковый номер и
         # caption, но caption может повторяться, поэтому сверяемся с ним
         # как с дополнительной подсказкой, а удаляем уже по file_id.
         msg_caption = query.message.caption or ""
@@ -721,7 +721,7 @@ def register_handlers(dp: Dispatcher, bot: Bot):
             if not update_postcard_caption(chat_id, file_id, text_input):
                 clear_editing_postcard(chat_id)
                 await message.answer(
-                    "Не удалось найти эту открытку. Откройте список командой /mypostcards."
+                    "Не удалось найти эту открытку. Откройте список командой /mycards."
                 )
                 return
             clear_editing_postcard(chat_id)
@@ -784,7 +784,7 @@ def register_handlers(dp: Dispatcher, bot: Bot):
                     )
                 else:
                     clear_regen_postcard(chat_id)
-                    await message.answer("Не удалось обновить открытку. Откройте список командой /mypostcards.")
+                    await message.answer("Не удалось обновить открытку. Откройте список командой /mycards.")
             except Exception as e:
                 clear_regen_postcard(chat_id)
                 logger.error(f"regen caption (manual) error: {e}")

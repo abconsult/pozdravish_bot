@@ -36,7 +36,7 @@ from bot.database import (
     save_pending_image_task,
     get_template_file_id,
 )
-from bot.keyboards import build_share_keyboard
+from bot.keyboards import build_postcard_actions_keyboard
 
 logger = logging.getLogger(__name__)
 
@@ -740,7 +740,7 @@ async def generate_postcard(
             photo=BufferedInputFile(final_img_bytes, filename="postcard.jpg"),
             caption=pm_caption,
             parse_mode="HTML",
-            reply_markup=build_share_keyboard(addressee),
+            reply_markup=build_postcard_actions_keyboard(addressee, postcard_index=0),
         )
         
         if msg and msg.photo:

@@ -1,4 +1,5 @@
 import os
+import html
 import asyncio
 import logging
 import traceback as tb
@@ -13,11 +14,14 @@ from bot.database import (
     add_credits, pending_key, pop_pending, save_pending,
     record_new_user, get_total_users, get_total_generations,
     get_total_revenue, record_payment, get_all_users, is_user_exists,
-    get_postcards, claim_payment_charge, release_payment_charge
+    get_postcards, claim_payment_charge, release_payment_charge,
+    update_postcard_caption, set_editing_postcard, get_editing_postcard,
+    clear_editing_postcard
 )
 from bot.keyboards import (
     build_occasion_keyboard, build_style_keyboard,
-    build_font_keyboard, build_packages_keyboard, build_text_mode_keyboard
+    build_font_keyboard, build_packages_keyboard, build_text_mode_keyboard,
+    build_edit_caption_keyboard
 )
 from bot.services import generate_postcard
 
@@ -286,6 +290,7 @@ def register_handlers(dp: Dispatcher, bot: Bot):
                     except Exception as e:
                         logger.error(f"Failed to notify inviter {inviter_id}: {e}")
         set_user_state(chat_id, DEFAULT_STATE.copy())
+        clear_editing_postcard(chat_id)
         credits = get_credits(chat_id)
         welcome_text = (
             f"Привет! Я делаю поздравления с ИИ 😃🙌🏼\n\n"
@@ -317,6 +322,77 @@ def register_handlers(dp: Dispatcher, bot: Bot):
             f"💡 Получить бесплатные кредиты можно пригласив друзей через команду /referral",
             parse_mode="HTML",
         )
+
+    @dp.message(Command("mypostcards"))
+    async def my_postcards(message: types.Message):
+        """Список сохранённых открыток; под каждой — кнопка «Изменить текст»."""
+        chat_id = message.chat.id
+        cards = get_postcards(chat_id)
+        if not cards:
+            await message.answer(
+                "У вас пока нет сохранённых открыток. Создайте первую через /start."
+            )
+            return
+        await message.answer("Ваши открытки (под каждой — кнопка «✏️ Изменить текст»):")
+        for idx, card in enumerate(cards):
+            caption = (card.get("caption") or "").strip()
+            shown = caption[:120] + ("…" if len(caption) > 120 else "")
+            try:
+                await message.answer_photo(
+                    photo=card.get("file_id", ""),
+                    caption=f"{idx + 1}. {shown}" if shown else f"{idx + 1}.",
+                    reply_markup=build_edit_caption_keyboard(idx),
+                )
+            except Exception as e:
+                logger.warning(f"mypostcards: failed to send card {idx} for {chat_id}: {e}")
+
+    @dp.callback_query(F.data.startswith("edit_caption:"))
+    async def edit_caption_start(query: CallbackQuery):
+        """Нажата «Изменить текст»: запомнить открытку и попросить новый текст."""
+        chat_id = query.message.chat.id
+        try:
+            idx = int(query.data.split(":", 1)[1])
+        except (ValueError, IndexError):
+            await query.answer("Некорректная кнопка.", show_alert=True)
+            return
+        cards = get_postcards(chat_id)
+        if idx < 0 or idx >= len(cards):
+            await query.answer(
+                "Открытка не найдена. Откройте список командой /mypostcards.",
+                show_alert=True,
+            )
+            return
+        card = cards[idx]
+        # Индексы сдвигаются при появлении новых открыток: подпись исходного
+        # сообщения содержит caption именно той открытки, под которой кнопка, —
+        # сверяемся с ней и при несовпадении ищем нужную карточку по тексту.
+        msg_caption = query.message.caption or ""
+        card_caption = card.get("caption") or ""
+        if card_caption and msg_caption and card_caption not in msg_caption:
+            for j, other in enumerate(cards):
+                other_caption = other.get("caption") or ""
+                if other_caption and other_caption in msg_caption:
+                    idx, card = j, other
+                    break
+        set_editing_postcard(
+            chat_id,
+            card.get("file_id", ""),
+            chat_id=chat_id,
+            message_id=query.message.message_id,
+            source_caption=card.get("caption") or "",
+            source_message_caption=query.message.caption or "",
+        )
+        await query.answer()
+        current = (card.get("caption") or "").strip()
+        text = "✏️ <b>Изменить текст открытки</b>\n\n"
+        if current:
+            text += f"Текущий текст:\n<i>{html.escape(current)}</i>\n\n"
+        text += (
+            "Напишите новый текст одним сообщением (до 500 символов).\n\n"
+            "⚠️ Пишите <b>без имени адресата</b> — при отправке в чат имя "
+            "подставится автоматически, текст на самой картинке не меняется."
+        )
+        await query.message.answer(text, parse_mode="HTML")
 
     @dp.message(F.text.in_(OCCASIONS))
     async def choose_occasion(message: types.Message):
@@ -504,6 +580,44 @@ def register_handlers(dp: Dispatcher, bot: Bot):
             return
         if len(text_input) > 500:
             await message.answer("Текст слишком длинный (макс. 500 символов).")
+            return
+
+        # 0. Редактирование подписи сохранённой открытки (кнопка «Изменить текст»)
+        editing = get_editing_postcard(chat_id)
+        if editing:
+            file_id = editing.get("file_id") or ""
+            if not update_postcard_caption(chat_id, file_id, text_input):
+                clear_editing_postcard(chat_id)
+                await message.answer(
+                    "Не удалось найти эту открытку. Откройте список командой /mypostcards."
+                )
+                return
+            clear_editing_postcard(chat_id)
+
+            # По возможности обновить подпись исходного сообщения с открыткой в PM
+            src_chat = editing.get("chat_id") or chat_id
+            src_msg = editing.get("message_id")
+            src_caption = editing.get("source_caption") or ""
+            src_full = editing.get("source_message_caption") or ""
+            if src_msg:
+                if src_full and src_caption and src_caption in src_full:
+                    new_full = src_full.replace(src_caption, html.escape(text_input), 1)
+                else:
+                    new_full = f"..., {html.escape(text_input)}"
+                try:
+                    await bot.edit_message_caption(
+                        chat_id=src_chat,
+                        message_id=src_msg,
+                        caption=new_full,
+                        parse_mode="HTML",
+                    )
+                except Exception as e:
+                    logger.warning(f"edit caption: failed to update source message: {e}")
+
+            await message.answer(
+                "✅ Текст открытки обновлён! Новый текст будет подставлен "
+                "при отправке через @-панель."
+            )
             return
 
         # 1. Пользователь вводит название собственного повода

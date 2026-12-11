@@ -76,3 +76,28 @@ def build_share_keyboard(addressee: str = "") -> InlineKeyboardMarkup:
             )]
         ]
     )
+
+
+def build_edit_caption_keyboard(postcard_index: int) -> InlineKeyboardMarkup:
+    """Кнопка «Изменить текст» для сохранённой открытки.
+
+    В callback_data идёт индекс, а не file_id: лимит callback_data — 64 байта,
+    file_id длиннее. Индекс разрешается в handlers при нажатии.
+    """
+    return InlineKeyboardMarkup(
+        inline_keyboard=[[
+            InlineKeyboardButton(
+                text="✏️ Изменить текст",
+                callback_data=f"edit_caption:{postcard_index}",
+            )
+        ]]
+    )
+
+
+def build_postcard_actions_keyboard(addressee: str = "", postcard_index: int = 0) -> InlineKeyboardMarkup:
+    """Кнопки под свежей открыткой: отправить в чат + изменить текст подписи."""
+    share = build_share_keyboard(addressee)
+    edit = build_edit_caption_keyboard(postcard_index)
+    return InlineKeyboardMarkup(
+        inline_keyboard=share.inline_keyboard + edit.inline_keyboard
+    )

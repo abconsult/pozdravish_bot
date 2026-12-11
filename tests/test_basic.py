@@ -171,3 +171,94 @@ async def test_get_greeting_text_fallback_on_non_200():
     with patch("bot.services.aiohttp.ClientSession", return_value=mock_session):
         result = await get_greeting_text("Олег", "8 марта", fallback="Поздравляю!")
         assert result == "Поздравляю!"
+
+
+# ── Редактирование подписи сохранённой открытки ──────────────────────────────────
+class _FakeKV:
+    """Минимальный dict-backed двойник Upstash Redis для database-тестов."""
+
+    def __init__(self):
+        self.store = {}
+
+    def get(self, key):
+        return self.store.get(key)
+
+    def set(self, key, value, **kwargs):
+        self.store[key] = value
+        return "OK"
+
+    def setex(self, key, ttl, value):
+        self.store[key] = value
+        return "OK"
+
+    def delete(self, key):
+        self.store.pop(key, None)
+        return 1
+
+
+@pytest.fixture
+def fake_kv(monkeypatch):
+    import bot.database as db
+    fake = _FakeKV()
+    monkeypatch.setattr(db, "kv", fake)
+    return fake
+
+
+def test_update_postcard_caption_by_file_id(fake_kv):
+    """Caption обновляется у карточки с нужным file_id, остальные не тронуты."""
+    from bot.database import save_postcard, get_postcards, update_postcard_caption
+
+    save_postcard(42, "file_old", "старый текст")
+    save_postcard(42, "file_new", "новый текст")  # встанет первой (insert 0)
+
+    assert update_postcard_caption(42, "file_old", "отредактирован")
+
+    cards = {c["file_id"]: c["caption"] for c in get_postcards(42)}
+    assert cards["file_old"] == "отредактирован"
+    assert cards["file_new"] == "новый текст"
+
+
+def test_update_postcard_caption_unknown_file_returns_false(fake_kv):
+    from bot.database import save_postcard, update_postcard_caption
+
+    save_postcard(42, "file_1", "текст")
+    assert update_postcard_caption(42, "нет_такого", "x") is False
+
+
+def test_editing_postcard_state_roundtrip(fake_kv):
+    """set/get/clear состояния редактирования открытки."""
+    from bot.database import (
+        set_editing_postcard, get_editing_postcard, clear_editing_postcard,
+    )
+
+    assert get_editing_postcard(42) is None
+    set_editing_postcard(42, "file_1", chat_id=42, message_id=7,
+                         source_caption="старый",
+                         source_message_caption="..., старый")
+    state = get_editing_postcard(42)
+    assert state["file_id"] == "file_1"
+    assert state["message_id"] == 7
+    assert state["source_message_caption"] == "..., старый"
+
+    clear_editing_postcard(42)
+    assert get_editing_postcard(42) is None
+
+
+def test_postcard_actions_keyboard_has_edit_button():
+    """Под свежей открыткой есть кнопки «Отправить» и «Изменить текст»."""
+    from bot.keyboards import build_postcard_actions_keyboard
+
+    kb = build_postcard_actions_keyboard("Мария", postcard_index=0)
+    callbacks = [
+        btn.callback_data
+        for row in kb.inline_keyboard for btn in row
+        if btn.callback_data
+    ]
+    assert "edit_caption:0" in callbacks
+    # Кнопка отправки — switch_inline_query с именем адресата
+    queries = [
+        btn.switch_inline_query
+        for row in kb.inline_keyboard for btn in row
+        if btn.switch_inline_query
+    ]
+    assert queries == ["Мария"]

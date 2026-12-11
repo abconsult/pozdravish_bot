@@ -24,6 +24,9 @@ def pending_key(user_id: int) -> str:
 def postcards_key(user_id: int) -> str:
     return f"user:{user_id}:postcards"
 
+def editing_postcard_key(user_id: int) -> str:
+    return f"user:{user_id}:editing_postcard"
+
 def template_file_id_key(template_id: str) -> str:
     """Global Redis key for a template's Telegram file_id."""
     return f"template:file_id:{template_id}"
@@ -206,6 +209,64 @@ def get_postcards(user_id: int) -> list:
                 return []
         return val
     return []
+
+
+def update_postcard_caption(user_id: int, file_id: str, new_caption: str) -> bool:
+    """Replace caption of a saved postcard identified by file_id.
+
+    file_id (а не индекс в списке) — стабильный идентификатор: индексы
+    сдвигаются, когда появляется новая открытка.
+    """
+    cards = get_postcards(user_id)
+    for card in cards:
+        if card.get("file_id") == file_id:
+            card["caption"] = new_caption
+            kv.set(postcards_key(user_id), json.dumps(cards, ensure_ascii=False))
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Editing a saved postcard caption
+#
+# Когда пользователь нажал «Изменить текст», мы запоминаем, какую открытку
+# (по file_id) он редактирует и в каком сообщении бота она показана —
+# текст хранится отдельно от FSM создания открытки, чтобы не ломать flow.
+# TTL 10 минут: если пользователь ушёл, состояние само истечёт.
+# ---------------------------------------------------------------------------
+
+def set_editing_postcard(user_id: int, file_id: str, chat_id: int | None = None,
+                         message_id: int | None = None, source_caption: str | None = None,
+                         source_message_caption: str | None = None,
+                         ttl: int = 600) -> None:
+    kv.setex(editing_postcard_key(user_id), ttl, json.dumps({
+        "file_id": file_id,
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "source_caption": source_caption,
+        "source_message_caption": source_message_caption,
+    }, ensure_ascii=False))
+
+
+def get_editing_postcard(user_id: int) -> dict | None:
+    """Return {'file_id', 'chat_id', 'message_id', 'source_caption'} or None."""
+    val = kv.get(editing_postcard_key(user_id))
+    if isinstance(val, bytes):
+        val = val.decode("utf-8", errors="ignore")
+    if not val:
+        return None
+    if isinstance(val, str):
+        try:
+            return json.loads(val)
+        except Exception:
+            return None
+    if isinstance(val, dict):
+        return val
+    return None
+
+
+def clear_editing_postcard(user_id: int) -> None:
+    kv.delete(editing_postcard_key(user_id))
 
 
 # ---------------------------------------------------------------------------

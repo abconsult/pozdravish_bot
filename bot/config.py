@@ -22,6 +22,18 @@ except (ValueError, TypeError):
 FREE_CREDITS = 3
 MAX_CUSTOM_TEXT_LENGTH = 300  # Maximum characters allowed for custom greeting text
 
+# Команды в меню бота Telegram (кнопка «Меню» слева от поля ввода).
+# Применяются через Bot.set_my_commands в api/index.py (lifespan)
+# и вручную — scripts/set_bot_commands.py.
+# Порядок здесь = порядок в меню. Сюда попадают только пользовательские
+# команды; админские (/stats, /broadcast и т.д.) в меню не добавляем.
+BOT_COMMANDS: list[tuple[str, str]] = [
+    ("start", "🎂 Создать открытку"),
+    ("mycards", "🖼 Мои открытки"),
+    ("balance", "💰 Баланс кредитов"),
+    ("referral", "👥 Пригласить друзей"),
+]
+
 PACKAGES = {
     3:  {"rub": 90,  "amount": 9000,  "label": "Пакет: 3 открытки"},
     5:  {"rub": 100, "amount": 10000, "label": "Пакет: 5 открыток"},

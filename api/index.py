@@ -5,17 +5,36 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import logging
 import json
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException, Header
 from aiogram import Bot, Dispatcher
-from aiogram.types import Update
-from bot.config import TELEGRAM_BOT_TOKEN, WEBHOOK_SECRET
+from aiogram.types import Update, BotCommand
+from bot.config import TELEGRAM_BOT_TOKEN, WEBHOOK_SECRET, BOT_COMMANDS
 from bot.handlers import register_handlers
 
 # Настраиваем логирование
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-app = FastAPI()
+# Инициализируем бота (нужен до lifespan: меню команд применяется на старте)
+bot = Bot(token=TELEGRAM_BOT_TOKEN)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Применяем команды меню бота при холодном старте инстанса.
+    # Команды хранятся на стороне Telegram, поэтому это идемпотентно;
+    # ошибка здесь не должна ронять приложение.
+    try:
+        commands = [BotCommand(command=c, description=d) for c, d in BOT_COMMANDS]
+        await bot.set_my_commands(commands=commands)
+        logger.info("Bot menu commands updated: %s", [c.command for c in commands])
+    except Exception as e:
+        logger.warning(f"set_my_commands failed on startup: {e}")
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 # Validate required env vars at startup so misconfigured deploys fail loudly
 _REQUIRED_ENV = [
@@ -34,8 +53,7 @@ if not os.getenv("ADMIN_ID"):
 if not os.getenv("PROVOD_API_KEY"):
     logger.warning("PROVOD_API_KEY is not set — AI greeting text will use local fallbacks")
 
-# Инициализируем бота и диспетчер
-bot = Bot(token=TELEGRAM_BOT_TOKEN)
+# Инициализируем диспетчер (бот создан выше, до lifespan)
 dp  = Dispatcher()
 
 # Регистрируем все обработчики сообщений

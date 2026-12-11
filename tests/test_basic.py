@@ -354,3 +354,14 @@ def test_delete_last_postcard_clears_gallery(fake_kv):
 
     assert delete_postcard(42, "file_1")
     assert get_postcards(42) == []
+
+
+def test_bot_commands_include_mycards():
+    """Команда /mycards присутствует в меню бота среди пользовательских команд."""
+    from bot.config import BOT_COMMANDS
+
+    commands = [command for command, _description in BOT_COMMANDS]
+    assert "mycards" in commands
+    assert "start" in commands
+    # У каждой команды есть непустое описание для меню Telegram.
+    assert all(description.strip() for _command, description in BOT_COMMANDS)

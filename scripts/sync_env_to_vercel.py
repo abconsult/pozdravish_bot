@@ -37,6 +37,8 @@ SYNC_EXACT = {
     "PROVOD_MODEL",
     "PROVOD_API_KEY",
     "PROVOD_BASE_URL",
+    # Платежи (ЮКасса): без этого токена send_invoice падает и покупка молчит
+    "YUKASSA_PROVIDER_TOKEN",
 }
 
 

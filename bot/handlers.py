@@ -23,7 +23,8 @@ from bot.keyboards import (
     build_occasion_keyboard, build_style_keyboard,
     build_font_keyboard, build_packages_keyboard, build_text_mode_keyboard,
     build_edit_caption_keyboard, build_regenerate_ai_keyboard,
-    build_postcard_caption_actions_keyboard
+    build_postcard_caption_actions_keyboard,
+    build_saved_postcard_actions_keyboard
 )
 from bot.services import generate_postcard, safe_greeting, _strip_addressee_from_caption
 
@@ -327,7 +328,7 @@ def register_handlers(dp: Dispatcher, bot: Bot):
 
     @dp.message(Command("mycards"))
     async def my_postcards(message: types.Message):
-        """Список сохранённых открыток; под каждой — кнопки редактирования."""
+        """Список сохранённых открыток; под каждой — кнопки редактирования и отправки в чат."""
         chat_id = message.chat.id
         cards = get_postcards(chat_id)
         if not cards:
@@ -335,15 +336,16 @@ def register_handlers(dp: Dispatcher, bot: Bot):
                 "У вас пока нет сохранённых открыток. Создайте первую через /start."
             )
             return
-        await message.answer("Ваши открытки (под каждой — кнопки «✏️ Изменить текст», «✨ Перегенерировать ИИ» и «🗑 Удалить»):")
+        await message.answer("Ваши открытки (под каждой — кнопки «📤 Отправить в чат», «✏️ Изменить текст», «✨ Перегенерировать ИИ» и «🗑 Удалить»):")
         for idx, card in enumerate(cards):
             caption = (card.get("caption") or "").strip()
             shown = caption[:120] + ("…" if len(caption) > 120 else "")
+            addressee = card.get("addressee", "")
             try:
                 await message.answer_photo(
                     photo=card.get("file_id", ""),
                     caption=f"{idx + 1}. {shown}" if shown else f"{idx + 1}.",
-                    reply_markup=build_postcard_caption_actions_keyboard(idx),
+                    reply_markup=build_saved_postcard_actions_keyboard(addressee, idx),
                 )
             except Exception as e:
                 logger.warning(f"mycards: failed to send card {idx} for {chat_id}: {e}")
@@ -854,3 +856,4 @@ def register_handlers(dp: Dispatcher, bot: Bot):
 
         # 5. Fallback
         await message.answer("Я запутался в диалоге. Давайте начнём заново с /start.")
+

@@ -44,12 +44,17 @@ CUSTOM_OCCASION_PREFIX = "✏️ "
 
 
 def _strip_addressee_from_caption(caption: str, addressee: str) -> str:
-    """Remove leading 'Addressee, ' from caption if present (AI may include it)."""
+    """Remove 'Addressee, ' from both beginning and end of caption if present (AI may include it)."""
     if not caption or not addressee:
         return caption
-    # Match: "Addressee, " or "Addressee,  " (case-insensitive, unicode-safe)
-    pattern = re.compile(rf"^\s*{re.escape(addressee.strip())}\s*,\s*", re.IGNORECASE)
-    return pattern.sub("", caption).strip()
+    addressee_clean = addressee.strip()
+    # Match at beginning: "Addressee, " or "Addressee,  " (case-insensitive, unicode-safe)
+    pattern_start = re.compile(rf"^\s*{re.escape(addressee_clean)}\s*,\s*", re.IGNORECASE)
+    result = pattern_start.sub("", caption).strip()
+    # Match at end: ", Addressee" or ", Addressee!" or " Addressee!" (case-insensitive, unicode-safe)
+    pattern_end = re.compile(rf",?\s*{re.escape(addressee_clean)}\s*!?$", re.IGNORECASE)
+    result = pattern_end.sub("", result).strip()
+    return result
 
 _OCCASION_DISPLAY_MAP: dict[str, str] = {
     # Явный перенос: на открытке «с Днём» и «Рождения!» — в две строки.

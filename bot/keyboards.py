@@ -137,3 +137,12 @@ def build_postcard_actions_keyboard(addressee: str = "", postcard_index: int = 0
     return InlineKeyboardMarkup(
         inline_keyboard=share.inline_keyboard + edit.inline_keyboard
     )
+
+
+def build_saved_postcard_actions_keyboard(addressee: str = "", postcard_index: int = 0) -> InlineKeyboardMarkup:
+    """Кнопки под сохранённой открыткой в /mycards: отправить в чат + изменить/перегенерировать/удалить."""
+    share = build_share_keyboard(addressee)
+    edit = build_postcard_caption_actions_keyboard(postcard_index)
+    return InlineKeyboardMarkup(
+        inline_keyboard=share.inline_keyboard + edit.inline_keyboard
+    )
